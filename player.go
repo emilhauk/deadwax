@@ -130,6 +130,9 @@ func (p *Player) event(ev, name string, entry int, reason string, data json.RawM
 			time.Sleep(50 * time.Millisecond)
 		}
 		if ok {
+			if t := p.State().Track; t != nil {
+				p.cmd("set_property", "force-media-title", t.Title+" — "+t.ArtistName())
+			}
 			p.cmd("playlist-clear")
 			p.appendNext(i)
 			p.onChange(p.State())
@@ -168,7 +171,7 @@ func (p *Player) load(i int, mode string) error {
 	if err != nil {
 		return err
 	}
-	d, err := p.cmd("loadfile", u, mode, -1, map[string]string{"force-media-title": t.Title + " — " + t.ArtistName()})
+	d, err := p.cmd("loadfile", u, mode)
 	if err != nil {
 		return err
 	}
