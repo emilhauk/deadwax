@@ -529,6 +529,19 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	t := qt.NewQTimer()
 	t.OnTimeout(g.pollPlayer)
 	t.Start(1000)
+	go func() {
+		conn, err := bus()
+		if err != nil {
+			return
+		}
+		conn.AddMatchSignal(dbus.WithMatchSender(busName), dbus.WithMatchObjectPath(objPath),
+			dbus.WithMatchInterface("org.freedesktop.DBus.Properties"))
+		changed := make(chan *dbus.Signal, 16)
+		conn.Signal(changed)
+		for range changed {
+			g.pollPlayer()
+		}
+	}()
 	return bar
 }
 
