@@ -114,7 +114,9 @@ type gui struct {
 		cover                *qt.QLabel
 		title, artist, times *qt.QLabel
 		play                 *qt.QPushButton
-		seek                 *qt.QSlider
+		bar                  *qt.QWidget
+		fill                 string
+		lengthUs             int64
 		toggle, fav          *qt.QPushButton
 		volume               *qt.QSlider
 		favKey               string
@@ -909,18 +911,23 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.play.SetObjectName(*qt.NewQAnyStringView3("play"))
 	np.play.SetFixedSize2(40, 40)
 
-	np.seek = qt.NewQSlider3(qt.Horizontal)
-	np.seek.SetFocusPolicy(qt.NoFocus)
-	np.seek.OnSliderReleased(func() {
-		g.seekTo(time.Duration(np.seek.Value()) * time.Second)
+	np.bar = bar
+	bar.SetToolTip("Click to seek")
+	bar.OnMousePressEvent(func(super func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		if np.lengthUs > 0 && ev.Button() == qt.LeftButton {
+			at := ev.Position().X() / float64(bar.Width()) * float64(np.lengthUs)
+			g.seekTo(time.Duration(at) * time.Microsecond)
+			g.paintProgress(int64(at))
+		}
 	})
+	gap := qt.NewQWidget2()
 
 	l.AddWidget(np.cover.QWidget)
 	l.AddLayout2(text.QLayout, 2)
 	l.AddWidget(prev.QWidget)
 	l.AddWidget(np.play.QWidget)
 	l.AddWidget(next.QWidget)
-	l.AddWidget2(np.seek.QWidget, 3)
+	l.AddWidget2(gap, 2)
 	l.AddWidget(np.times.QWidget)
 
 	np.fav = qt.NewQPushButton3("♥")
@@ -962,22 +969,19 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	narrow := false
 	bar.OnResizeEvent(func(super func(*qt.QResizeEvent), ev *qt.QResizeEvent) {
 		super(ev)
-		if n := bar.Width() < 860; n != narrow {
+		if n := bar.Width() < 700; n != narrow {
 			narrow = n
-			moved := []*qt.QWidget{np.seek.QWidget, np.times.QWidget, np.fav.QWidget, np.volume.QWidget}
-			for _, w := range moved {
+			gap.SetVisible(!narrow)
+			for _, w := range []*qt.QWidget{np.times.QWidget, np.fav.QWidget, np.volume.QWidget} {
 				l.RemoveWidget(w)
 				below.RemoveWidget(w)
-			}
-			for _, w := range moved {
-				stretch := 0
-				if w == np.seek.QWidget {
-					stretch = 3
-				}
-				if narrow {
-					below.AddWidget2(w, stretch)
-				} else {
-					l.InsertWidget2(l.Count()-1, w, stretch)
+				switch {
+				case !narrow:
+					l.InsertWidget(l.Count()-1, w)
+				case w == np.times.QWidget:
+					below.AddWidget2(w, 1)
+				default:
+					below.AddWidget(w)
 				}
 			}
 		}
@@ -1055,7 +1059,8 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		np.title.SetText("Nothing playing")
 		np.artist.SetText("")
 		np.times.SetText("")
-		np.seek.SetValue(0)
+		np.lengthUs = 0
+		g.paintProgress(0)
 		np.play.SetText("▶")
 		return
 	}
@@ -1069,9 +1074,9 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 	artistID, _ := md["qobuz:artistId"].Value().(int64)
 	np.artist.SetText(dim(fmt.Sprint("artist:", artistID), strings.Join(artists, ", ")) + "  ·  " + dim("album:"+np.albumID, str("xesam:album")))
 	np.play.SetText(map[bool]string{true: "⏸", false: "▶"}[status == "Playing"])
-	np.seek.SetMaximum(int(length / 1e6))
-	if !np.seek.IsSliderDown() {
-		np.seek.SetValue(int(pos / 1e6))
+	np.lengthUs = length
+	if time.Since(np.seekAt) > 1500*time.Millisecond {
+		g.paintProgress(pos)
 	}
 	np.times.SetText(duration(int(pos/1e6)) + " / " + duration(int(length/1e6)))
 
@@ -1085,6 +1090,19 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 				}
 			})
 		}()
+	}
+}
+
+func (g *gui) paintProgress(posUs int64) {
+	fill := ""
+	if np := &g.np; np.lengthUs > 0 {
+		at := min(float64(posUs)/float64(np.lengthUs), 1)
+		fill = fmt.Sprintf("#bar { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #15303b, stop:%.4f #16443a, stop:%.4f #181818, stop:1 #181818); }",
+			at, min(at+0.0005, 1))
+	}
+	if fill != g.np.fill {
+		g.np.fill = fill
+		g.np.bar.SetStyleSheet(fill)
 	}
 }
 
