@@ -115,7 +115,9 @@ type gui struct {
 		title, artist, times *qt.QLabel
 		play                 *qt.QPushButton
 		seek                 *qt.QSlider
-		toggle               *qt.QPushButton
+		toggle, fav          *qt.QPushButton
+		volume               *qt.QSlider
+		favKey               string
 		coverURL, albumID    string
 		trackID              dbus.ObjectPath
 		posUs                int64
@@ -859,10 +861,12 @@ func (g *gui) play(uri string) {
 	}()
 }
 
-func (g *gui) mpris(method string, args ...any) {
+func (g *gui) mpris(method string, args ...any) { g.mpris2(playerIface+"."+method, args...) }
+
+func (g *gui) mpris2(method string, args ...any) {
 	go func() {
 		if o, err := player(); err == nil {
-			o.Call(playerIface+"."+method, 0, args...)
+			o.Call(method, dbus.FlagNoAutoStart, args...)
 		}
 	}()
 }
@@ -871,9 +875,14 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	bar := qt.NewQWidget2()
 	bar.SetObjectName(*qt.NewQAnyStringView3("bar"))
 	bar.SetAttribute(qt.WA_StyledBackground)
-	l := qt.NewQHBoxLayout(bar)
-	l.SetContentsMargins(12, 10, 16, 10)
+	rows := qt.NewQVBoxLayout(bar)
+	rows.SetContentsMargins(12, 10, 16, 10)
+	rows.SetSpacing(6)
+	l, below := qt.NewQHBoxLayout2(), qt.NewQHBoxLayout2()
 	l.SetSpacing(14)
+	below.SetSpacing(14)
+	rows.AddLayout(l.QLayout)
+	rows.AddLayout(below.QLayout)
 
 	np := &g.np
 	np.cover = qt.NewQLabel2()
@@ -914,6 +923,30 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	l.AddWidget2(np.seek.QWidget, 3)
 	l.AddWidget(np.times.QWidget)
 
+	np.fav = qt.NewQPushButton3("♥")
+	np.fav.SetObjectName(*qt.NewQAnyStringView3("fav"))
+	np.fav.SetToolTip("Favorite this track")
+	np.fav.SetCheckable(true)
+	np.fav.SetFocusPolicy(qt.NoFocus)
+	np.fav.OnClicked(func() {
+		if g.c != nil && np.favKey != "" {
+			g.setFavorite(np.favKey, np.fav.IsChecked())
+		}
+	})
+	np.volume = qt.NewQSlider3(qt.Horizontal)
+	np.volume.SetRange(0, 100)
+	np.volume.SetValue(100)
+	np.volume.SetFixedWidth(90)
+	np.volume.SetToolTip("Volume")
+	np.volume.SetFocusPolicy(qt.NoFocus)
+	np.volume.OnValueChanged(func(v int) {
+		g.mpris2("org.freedesktop.DBus.Properties.Set", playerIface, "Volume", dbus.MakeVariant(float64(v)/100))
+	})
+	l.AddWidget(np.fav.QWidget)
+	l.AddWidget(np.volume.QWidget)
+	np.artist.SetTextFormat(qt.RichText)
+	np.artist.OnLinkActivated(g.activate)
+
 	np.toggle = qt.NewQPushButton3("♫")
 	np.toggle.SetObjectName(*qt.NewQAnyStringView3("npToggle"))
 	np.toggle.SetToolTip("Now playing and lyrics (Ctrl+N)")
@@ -921,6 +954,34 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.toggle.SetFocusPolicy(qt.NoFocus)
 	np.toggle.OnClicked(func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
 	l.AddWidget(np.toggle.QWidget)
+
+	for _, t := range []*qt.QLabel{np.title, np.artist} {
+		t.SetMinimumWidth(0)
+		t.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+	}
+	narrow := false
+	bar.OnResizeEvent(func(super func(*qt.QResizeEvent), ev *qt.QResizeEvent) {
+		super(ev)
+		if n := bar.Width() < 860; n != narrow {
+			narrow = n
+			moved := []*qt.QWidget{np.seek.QWidget, np.times.QWidget, np.fav.QWidget, np.volume.QWidget}
+			for _, w := range moved {
+				l.RemoveWidget(w)
+				below.RemoveWidget(w)
+			}
+			for _, w := range moved {
+				stretch := 0
+				if w == np.seek.QWidget {
+					stretch = 3
+				}
+				if narrow {
+					below.AddWidget2(w, stretch)
+				} else {
+					l.InsertWidget2(l.Count()-1, w, stretch)
+				}
+			}
+		}
+	})
 
 	np.title.OnLinkActivated(func(string) {
 		if id := np.albumID; id != "" {
@@ -979,7 +1040,14 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		np.posUs, np.posAt = pos, time.Now()
 	}
 	np.playing = playing
+	if v, ok := props["Volume"].Value().(float64); ok && !np.volume.IsSliderDown() {
+		np.volume.BlockSignals(true)
+		np.volume.SetValue(int(v*100 + 0.5))
+		np.volume.BlockSignals(false)
+	}
 	if id, ok := strings.CutPrefix(string(np.trackID), "/org/qobuz/track/"); ok && np.trackID != prev {
+		np.favKey = "track:" + id
+		g.syncFavorites()
 		g.loadTrack(id)
 	}
 
@@ -992,7 +1060,14 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		return
 	}
 	np.title.SetText(`<a href="#" style="color:#e6e8ee; text-decoration:none">` + html.EscapeString(str("xesam:title")) + `</a>`)
-	np.artist.SetText(strings.Join(artists, ", ") + "  ·  " + str("xesam:album"))
+	dim := func(href, text string) string {
+		if strings.HasSuffix(href, ":") || strings.HasSuffix(href, ":0") {
+			return html.EscapeString(text)
+		}
+		return fmt.Sprintf(`<a href="%s" style="color:#a7a7a7; text-decoration:none">%s</a>`, href, html.EscapeString(text))
+	}
+	artistID, _ := md["qobuz:artistId"].Value().(int64)
+	np.artist.SetText(dim(fmt.Sprint("artist:", artistID), strings.Join(artists, ", ")) + "  ·  " + dim("album:"+np.albumID, str("xesam:album")))
 	np.play.SetText(map[bool]string{true: "⏸", false: "▶"}[status == "Playing"])
 	np.seek.SetMaximum(int(length / 1e6))
 	if !np.seek.IsSliderDown() {

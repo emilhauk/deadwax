@@ -46,7 +46,7 @@ func (g *gui) refreshLibrary() {
 			for _, t := range fav.Tracks.Items {
 				g.favs[fmt.Sprint("track:", t.ID)] = true
 			}
-			g.fav.SetChecked(g.favs[g.favKey])
+			g.syncFavorites()
 		})
 	}()
 }
@@ -69,16 +69,19 @@ func (g *gui) mutate(f func() error, reload bool) {
 
 func (g *gui) showFavorite(key string) {
 	g.favKey = key
-	g.fav.SetChecked(g.favs[key])
+	g.syncFavorites()
 	g.fav.Show()
+}
+
+func (g *gui) syncFavorites() {
+	g.fav.SetChecked(g.favs[g.favKey])
+	g.np.fav.SetChecked(g.favs[g.np.favKey])
 }
 
 func (g *gui) setFavorite(key string, on bool) {
 	kind, id, _ := strings.Cut(key, ":")
 	g.favs[key] = on
-	if key == g.favKey {
-		g.fav.SetChecked(on)
-	}
+	g.syncFavorites()
 	g.mutate(func() error { return g.c.SetFavorite(kind, id, on) }, false)
 }
 

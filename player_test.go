@@ -79,6 +79,12 @@ func TestPlayerQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor("start at track 2", playingID(2))
+	if err := p.SetVolume(0.5); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := p.cmd("get_property", "volume"); string(d) != "50.000000" && string(d) != "50" {
+		t.Fatalf("volume: %s", d)
+	}
 	waitFor("gapless advance to track 3", playingID(3))
 	if s := p.State(); s.HasNext || !s.HasPrev {
 		t.Fatalf("at last track: %+v", s)

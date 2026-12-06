@@ -87,6 +87,9 @@ func metadata(t *Track) map[string]dbus.Variant {
 	md["xesam:title"] = dbus.MakeVariant(t.Title)
 	md["xesam:artist"] = dbus.MakeVariant([]string{t.ArtistName()})
 	md["xesam:url"] = dbus.MakeVariant(fmt.Sprintf("qobuz://track/%d", t.ID))
+	if t.Performer != nil {
+		md["qobuz:artistId"] = dbus.MakeVariant(t.Performer.ID)
+	}
 	if t.Album != nil {
 		md["xesam:album"] = dbus.MakeVariant(t.Album.Title)
 		md["xesam:albumArtist"] = dbus.MakeVariant([]string{t.Album.Artist.Name})
@@ -142,15 +145,18 @@ func runDaemon() error {
 			"Rate":           ro(1.0),
 			"MinimumRate":    ro(1.0),
 			"MaximumRate":    ro(1.0),
-			"Volume":         ro(1.0),
-			"Metadata":       ro(metadata(nil)),
-			"Position":       {Value: int64(0), Emit: prop.EmitFalse},
-			"CanGoNext":      ro(false),
-			"CanGoPrevious":  ro(false),
-			"CanPlay":        ro(true),
-			"CanPause":       ro(true),
-			"CanSeek":        ro(true),
-			"CanControl":     ro(true),
+			"Volume": {Value: 1.0, Writable: true, Emit: prop.EmitTrue, Callback: func(c *prop.Change) *dbus.Error {
+				v, _ := c.Value.(float64)
+				return dbusErr(p.SetVolume(v))
+			}},
+			"Metadata":      ro(metadata(nil)),
+			"Position":      {Value: int64(0), Emit: prop.EmitFalse},
+			"CanGoNext":     ro(false),
+			"CanGoPrevious": ro(false),
+			"CanPlay":       ro(true),
+			"CanPause":      ro(true),
+			"CanSeek":       ro(true),
+			"CanControl":    ro(true),
 		},
 	})
 	if err != nil {

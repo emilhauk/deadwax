@@ -248,6 +248,11 @@ func (p *Player) Stop() error {
 	return err
 }
 
+func (p *Player) SetVolume(v float64) error {
+	_, err := p.cmd("set_property", "volume", 100*min(max(v, 0), 1))
+	return err
+}
+
 func (p *Player) Seek(to time.Duration) error {
 	_, err := p.cmd("seek", to.Seconds(), "absolute")
 	return err
