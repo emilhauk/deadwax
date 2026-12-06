@@ -51,6 +51,7 @@ QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget { background
 #npTitle { font-weight: 600; }
 QListWidget { background: transparent; border: none; outline: none; }
 QListWidget::item { border-radius: 10px; padding: 6px; }
+#shelf::item { padding: 10px 6px 6px 6px; }
 QListWidget::item:hover { background: #1f1f1f; }
 QListWidget::item:selected { background: rgba(51,204,255,0.16); color: #ffffff; }
 QPushButton {
@@ -448,6 +449,7 @@ func (g *gui) sect(title string, rows bool, w, h, text int) *sect {
 	if rows {
 		l.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
 	} else {
+		l.SetObjectName(*qt.NewQAnyStringView3("shelf"))
 		l.SetViewMode(qt.QListView__IconMode)
 		l.SetFlow(qt.QListView__LeftToRight)
 		l.SetWrapping(false)
@@ -458,7 +460,16 @@ func (g *gui) sect(title string, rows bool, w, h, text int) *sect {
 		l.SetFixedHeight(h + text + 12)
 	}
 	l.SetIconSize(qt.NewQSize2(w, h))
-	l.OnItemActivated(func(it *qt.QListWidgetItem) { g.activate(it.Data(payloadRole).ToString()) })
+	l.Viewport().SetCursor(qt.NewQCursor2(qt.PointingHandCursor))
+	l.OnItemClicked(func(it *qt.QListWidgetItem) { g.activate(it.Data(payloadRole).ToString()) })
+	l.OnKeyPressEvent(func(super func(*qt.QKeyEvent), ev *qt.QKeyEvent) {
+		it := l.CurrentItem()
+		if k := qt.Key(ev.Key()); it == nil || k != qt.Key_Return && k != qt.Key_Enter {
+			super(ev)
+			return
+		}
+		g.activate(it.Data(payloadRole).ToString())
+	})
 	l.SetContextMenuPolicy(qt.CustomContextMenu)
 	l.OnCustomContextMenuRequested(func(pos *qt.QPoint) {
 		if it := l.ItemAt(pos); it != nil && g.c != nil {
@@ -478,7 +489,8 @@ func (g *gui) sect(title string, rows bool, w, h, text int) *sect {
 	return s
 }
 
-func (g *gui) shelf(title string) *sect { return g.sect(title, false, 170, 170, 66) }
+func (g *gui) shelf(title string) *sect { return g.sect(title, false, 170, 170, 70) }
+func (g *gui) faces(title string) *sect { return g.sect(title, false, 170, 170, 48) }
 func (g *gui) rows(title string) *sect  { return g.sect(title, true, 44, 44, 0) }
 
 func (s *sect) fit() {
@@ -574,11 +586,11 @@ var featured = [][2]string{
 func (g *gui) showHome() {
 	g.message("Home", "")
 	playlists := g.shelf("YOUR PLAYLISTS")
-	artists := g.shelf("FAVORITE ARTISTS")
+	artists := g.faces("FAVORITE ARTISTS")
 	albums := g.shelf("FAVORITE ALBUMS")
 	tracks := g.rows("FAVORITE TRACKS")
 	concerts := g.rows("UPCOMING CONCERTS · " + g.c.cfg.country())
-	similar := g.shelf("ARTISTS YOU MIGHT LIKE")
+	similar := g.faces("ARTISTS YOU MIGHT LIKE")
 
 	if !g.c.cfg.HidePlaylists {
 		fill(g, g.c.Playlists, func(ps []Playlist) {
@@ -660,7 +672,7 @@ func (g *gui) suggestArtists(favs []Artist) []Artist {
 
 func (g *gui) showSearch(q string) {
 	load(g, "“"+q+"”", func() (SearchResult, error) { return g.c.Search(q) }, func(r SearchResult) {
-		artists, albums, tracks, playlists := g.shelf("ARTISTS"), g.shelf("ALBUMS"), g.rows("TRACKS"), g.shelf("PLAYLISTS")
+		artists, albums, tracks, playlists := g.faces("ARTISTS"), g.shelf("ALBUMS"), g.rows("TRACKS"), g.shelf("PLAYLISTS")
 		for _, a := range r.Artists.Items {
 			g.addArtist(artists, a)
 		}
@@ -776,7 +788,7 @@ func (g *gui) showArtist(id string) {
 		releases := map[string]*sect{"album": g.shelf("ALBUMS"), "live": g.shelf("LIVE"), "epSingle": g.shelf("EPS & SINGLES")}
 		popular, tour := g.rows("POPULAR"), g.rows("ON TOUR")
 		releases["compilation"] = g.shelf("COMPILATIONS")
-		photos, similar := g.sect("PHOTOS", false, 320, 180, 14), g.shelf("SIMILAR ARTISTS")
+		photos, similar := g.sect("PHOTOS", false, 320, 180, 20), g.faces("SIMILAR ARTISTS")
 		if a.Tracks != nil {
 			g.playAll.SetVisible(len(a.Tracks.Items) > 0)
 			seen := map[string]bool{}
