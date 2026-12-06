@@ -12,13 +12,13 @@ Home lists your favorite artists, albums and tracks, artists similar to the ones
 
 | Artist | Album |
 | --- | --- |
-| ![Artist page](images/artist.webp) | ![Album page](images/album.png) |
+| ![Artist page](images/artist.webp) | ![Album page](images/album.webp) |
 
 An artist page has the biography, a band logo and photos, releases grouped into albums, live albums, singles and compilations, popular tracks, tour dates and similar artists. An album page has the track list, label, genre and audio quality, more albums by the same artist, and suggestions.
 
 | Now playing | Search |
 | --- | --- |
-| ![Now playing with lyrics](images/song.webp) | ![Search results](images/search.png) |
+| ![Now playing with lyrics](images/song.webp) | ![Search results](images/search.webp) |
 
 The now-playing view shows synced lyrics from [LRCLIB](https://lrclib.net), credits and track details. Click a lyric line to jump there.
 
