@@ -169,15 +169,18 @@ func (g *gui) profileMenu() {
 			g.c.cfg.HidePlaylists = !on
 			g.mutate(g.c.cfg.save, true)
 		})
-		m.AddActionWithText("Ticketmaster key…").OnTriggered(func() {
-			ok := false
-			key := qt.QInputDialog_GetText4(g.win, "Ticketmaster key", "Discovery API key, for concert dates",
-				qt.QLineEdit__Normal, g.c.cfg.TicketmasterKey, &ok)
-			if ok {
-				g.c.cfg.TicketmasterKey = strings.TrimSpace(key)
-				g.mutate(g.c.cfg.save, true)
-			}
-		})
+		secret := func(title, label string, value *string) {
+			m.AddActionWithText(title + "…").OnTriggered(func() {
+				ok := false
+				v := qt.QInputDialog_GetText4(g.win, title, label, qt.QLineEdit__Normal, *value, &ok)
+				if ok {
+					*value = strings.TrimSpace(v)
+					g.mutate(g.c.cfg.save, true)
+				}
+			})
+		}
+		secret("Ticketmaster key", "Discovery API key, for concert dates", &g.c.cfg.TicketmasterKey)
+		secret("Bandsintown app id", "App id issued by Bandsintown, for concert dates", &g.c.cfg.BandsintownID)
 		m.AddActionWithText("Sync launcher entries").OnTriggered(func() {
 			g.mutate(func() error { return syncLauncher(g.c) }, false)
 		})

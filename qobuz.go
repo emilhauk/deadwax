@@ -26,6 +26,7 @@ type Config struct {
 
 	HidePlaylists   bool   `json:"hide_playlists,omitempty"`
 	TicketmasterKey string `json:"ticketmaster_key,omitempty"`
+	BandsintownID   string `json:"bandsintown_app_id,omitempty"`
 	Country         string `json:"country,omitempty"`
 }
 

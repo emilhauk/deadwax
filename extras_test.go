@@ -45,3 +45,30 @@ func TestCountry(t *testing.T) {
 		t.Errorf("link: %q", u)
 	}
 }
+
+func TestBandsintown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/artists/AC%2FDC/events" || r.URL.Query().Get("app_id") != "mine" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`[
+			{"url":"https://bit/1","datetime":"2027-06-02T20:00:00","venue":{"name":"Rockefeller","city":"Oslo","country":"Norway"}},
+			{"url":"https://bit/2","datetime":"2027-05-01T19:00:00","venue":{"name":"O2","city":"London","country":"United Kingdom"}}]`))
+	}))
+	defer srv.Close()
+	bandsintownBase, ticketmasterBase = srv.URL+"/", srv.URL+"/none/"
+	c := &Config{BandsintownID: "mine"}
+
+	all, err := c.events("AC/DC", "")
+	if err != nil || len(all) != 2 || all[0].City != "London" || all[1].When() != "Wed 2 Jun 2027" {
+		t.Fatalf("got %+v %v", all, err)
+	}
+	if _, ok := countryCodes()["norway"]; !ok {
+		t.Skip("no tzdata country table on this system")
+	}
+	home, _ := c.events("AC/DC", "NO")
+	if len(home) != 1 || home[0].Where() != "Rockefeller, Oslo, NO" {
+		t.Fatalf("got %+v", home)
+	}
+}

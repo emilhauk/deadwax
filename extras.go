@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 var (
 	audioDBBase      = "https://www.theaudiodb.com/api/v1/json/123/"
 	ticketmasterBase = "https://app.ticketmaster.com/discovery/v2/"
+	bandsintownBase  = "https://rest.bandsintown.com/"
 	extrasClient     = &http.Client{Timeout: 15 * time.Second, Transport: logTransport{}}
 	ticketmasterGate sync.Mutex
 )
@@ -95,6 +97,68 @@ func (c *Config) country() string {
 }
 
 func (c *Config) events(artist, country string) ([]Event, error) {
+	tm, tmErr := c.ticketmaster(artist, country)
+	bit, bitErr := c.bandsintown(artist, country)
+	var out []Event
+	seen := map[string]bool{}
+	for _, e := range append(tm, bit...) {
+		if key := e.Date + "/" + strings.ToLower(e.City); !seen[key] {
+			seen[key] = true
+			out = append(out, e)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.Join(tmErr, bitErr)
+	}
+	slices.SortStableFunc(out, func(a, b Event) int { return cmp.Compare(a.Date, b.Date) })
+	return out, nil
+}
+
+var countryCodes = sync.OnceValue(func() map[string]string {
+	codes := map[string]string{}
+	b, _ := os.ReadFile("/usr/share/zoneinfo/iso3166.tab")
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if code, name, ok := strings.Cut(line, "\t"); ok && !strings.HasPrefix(line, "#") {
+			codes[strings.ToLower(name)] = code
+		}
+	}
+	return codes
+})
+
+func (c *Config) bandsintown(artist, country string) ([]Event, error) {
+	if c.BandsintownID == "" {
+		return nil, nil
+	}
+	var r []struct {
+		URL      string `json:"url"`
+		Datetime string `json:"datetime"`
+		Venue    struct {
+			Name    string `json:"name"`
+			City    string `json:"city"`
+			Country string `json:"country"`
+		} `json:"venue"`
+	}
+	u := bandsintownBase + "artists/" + url.PathEscape(artist) + "/events?app_id=" + url.QueryEscape(c.BandsintownID)
+	if err := getJSON("bandsintown", u, 12*time.Hour, func() ([]byte, error) {
+		ticketmasterGate.Lock()
+		defer ticketmasterGate.Unlock()
+		defer time.Sleep(250 * time.Millisecond)
+		return fetchURL(u)
+	}, &r); err != nil {
+		return nil, err
+	}
+	var out []Event
+	for _, e := range r {
+		ev := Event{Artist: artist, Date: e.Datetime[:min(len(e.Datetime), 10)], Venue: e.Venue.Name, City: e.Venue.City,
+			Country: cmp.Or(countryCodes()[strings.ToLower(e.Venue.Country)], e.Venue.Country), URL: e.URL}
+		if country == "" || ev.Country == country {
+			out = append(out, ev)
+		}
+	}
+	return out, nil
+}
+
+func (c *Config) ticketmaster(artist, country string) ([]Event, error) {
 	if c.TicketmasterKey == "" {
 		return nil, nil
 	}
