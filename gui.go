@@ -35,9 +35,6 @@ QLineEdit:focus { border: 1px solid rgba(51,204,255,0.55); }
 #quality { color: #33ccff; font-size: 9pt; font-weight: 600; }
 #section { color: #a7a7a7; font-size: 9pt; font-weight: 700; }
 #lyric { font-size: 22pt; font-weight: 700; }
-#npToggle:checked { color: #33ccff; }
-#fav { color: #6a6a6a; }
-#fav:checked { color: #33ccff; }
 #profile { background: #242424; border-radius: 21px; font-size: 12pt; font-weight: 700; }
 #profile:hover { background: #2e2e2e; }
 QMenu { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 10px; padding: 6px; }
@@ -114,6 +111,7 @@ type gui struct {
 		cover                *qt.QLabel
 		title, artist, times *qt.QLabel
 		play                 *qt.QPushButton
+		playIcon, pauseIcon  *qt.QIcon
 		bar                  *qt.QWidget
 		fill                 string
 		lengthUs             int64
@@ -167,8 +165,7 @@ func runGUI() {
 	root.SetSpacing(14)
 
 	top := qt.NewQHBoxLayout2()
-	g.back = qt.NewQPushButton3("←")
-	g.back.SetFocusPolicy(qt.NoFocus)
+	g.back = iconButton("back", iconLight, "")
 	g.back.OnClicked(g.goBack)
 	g.search = qt.NewQLineEdit2()
 	g.search.SetPlaceholderText("Search artists, albums, tracks")
@@ -206,7 +203,8 @@ func runGUI() {
 	for _, l := range []*qt.QLabel{g.sub, g.body} {
 		l.OnLinkActivated(g.activate)
 	}
-	g.playAll = qt.NewQPushButton3("▶  Play")
+	g.playAll = qt.NewQPushButton3("Play")
+	g.playAll.SetIcon(newIcon("play", iconDark, ""))
 	g.playAll.SetObjectName(*qt.NewQAnyStringView3("playAll"))
 	g.playAll.SetFocusPolicy(qt.NoFocus)
 	g.playAll.OnClicked(func() { g.play(g.viewURI) })
@@ -215,10 +213,8 @@ func runGUI() {
 	titles.AddWidget(g.logo.QWidget)
 	titles.AddWidget(g.sub.QWidget)
 	titles.AddWidget(g.body.QWidget)
-	g.fav = qt.NewQPushButton3("♥")
-	g.fav.SetObjectName(*qt.NewQAnyStringView3("fav"))
+	g.fav = iconButton("heart", iconDim, iconOn)
 	g.fav.SetCheckable(true)
-	g.fav.SetFocusPolicy(qt.NoFocus)
 	g.fav.SetToolTip("Favorite")
 	g.fav.OnClicked(func() { g.setFavorite(g.favKey, g.fav.IsChecked()) })
 	actions := qt.NewQHBoxLayout2()
@@ -900,14 +896,14 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	text.AddWidget(np.title.QWidget)
 	text.AddWidget(np.artist.QWidget)
 
-	btn := func(label, method string) *qt.QPushButton {
-		b := qt.NewQPushButton3(label)
-		b.SetFocusPolicy(qt.NoFocus)
+	btn := func(name, color, method string) *qt.QPushButton {
+		b := iconButton(name, color, "")
 		b.OnClicked(func() { g.mpris(method) })
 		return b
 	}
-	prev, next := btn("⏮", "Previous"), btn("⏭", "Next")
-	np.play = btn("▶", "PlayPause")
+	prev, next := btn("prev", iconLight, "Previous"), btn("next", iconLight, "Next")
+	np.play = btn("play", iconDark, "PlayPause")
+	np.playIcon, np.pauseIcon = newIcon("play", iconDark, ""), newIcon("pause", iconDark, "")
 	np.play.SetObjectName(*qt.NewQAnyStringView3("play"))
 	np.play.SetFixedSize2(40, 40)
 
@@ -920,11 +916,9 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 			g.paintProgress(int64(at))
 		}
 	})
-	np.fav = qt.NewQPushButton3("♥")
-	np.fav.SetObjectName(*qt.NewQAnyStringView3("fav"))
+	np.fav = iconButton("heart", iconDim, iconOn)
 	np.fav.SetToolTip("Favorite this track")
 	np.fav.SetCheckable(true)
-	np.fav.SetFocusPolicy(qt.NoFocus)
 	np.fav.OnClicked(func() {
 		if g.c != nil && np.favKey != "" {
 			g.setFavorite(np.favKey, np.fav.IsChecked())
@@ -942,11 +936,9 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.artist.SetTextFormat(qt.RichText)
 	np.artist.OnLinkActivated(g.activate)
 
-	np.toggle = qt.NewQPushButton3("♫")
-	np.toggle.SetObjectName(*qt.NewQAnyStringView3("npToggle"))
+	np.toggle = iconButton("lyrics", iconLight, iconOn)
 	np.toggle.SetToolTip("Now playing and lyrics (Ctrl+N)")
 	np.toggle.SetCheckable(true)
-	np.toggle.SetFocusPolicy(qt.NoFocus)
 	np.toggle.OnClicked(func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
 
 	group := func(ws ...*qt.QWidget) (*qt.QWidget, *qt.QHBoxLayout) {
@@ -1074,7 +1066,7 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		np.times.SetText("")
 		np.lengthUs = 0
 		g.paintProgress(0)
-		np.play.SetText("▶")
+		np.play.SetIcon(np.playIcon)
 		return
 	}
 	np.title.SetText(`<a href="#" style="color:#e6e8ee; text-decoration:none">` + html.EscapeString(str("xesam:title")) + `</a>`)
@@ -1086,7 +1078,7 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 	}
 	artistID, _ := md["qobuz:artistId"].Value().(int64)
 	np.artist.SetText(dim(fmt.Sprint("artist:", artistID), strings.Join(artists, ", ")) + "  ·  " + dim("album:"+np.albumID, str("xesam:album")))
-	np.play.SetText(map[bool]string{true: "⏸", false: "▶"}[status == "Playing"])
+	np.play.SetIcon(map[bool]*qt.QIcon{true: np.pauseIcon, false: np.playIcon}[status == "Playing"])
 	np.lengthUs = length
 	if time.Since(np.seekAt) > 1500*time.Millisecond {
 		g.paintProgress(pos)
