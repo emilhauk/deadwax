@@ -84,6 +84,7 @@ func iconButton(name, color, checked string) *qt.QPushButton {
 	b := qt.NewQPushButton2()
 	b.SetIcon(newIcon(name, color, checked))
 	b.SetIconSize(qt.NewQSize2(20, 20))
+	b.SetMinimumSize2(44, 40)
 	b.SetFocusPolicy(qt.NoFocus)
 	return b
 }

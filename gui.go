@@ -123,6 +123,8 @@ type gui struct {
 		volume               *qt.QSlider
 		favKey               string
 		coverURL, albumID    string
+		artistLink           string
+		artistText           string
 		trackID              dbus.ObjectPath
 		posUs                int64
 		posAt, seekAt        time.Time
@@ -950,13 +952,6 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	})
 	smooth.Start(50)
 	bar.SetToolTip("Click to seek")
-	bar.OnMousePressEvent(func(super func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
-		if np.lengthUs > 0 && ev.Button() == qt.LeftButton {
-			at := ev.Position().X() / float64(bar.Width()) * float64(np.lengthUs)
-			g.seekTo(time.Duration(at) * time.Microsecond)
-			bar.Update()
-		}
-	})
 	np.fav = iconButton("heart", iconDim, iconOn)
 	np.fav.SetToolTip("Favorite this track")
 	np.fav.SetCheckable(true)
@@ -1032,6 +1027,40 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 		}
 	}
 	arrange(false)
+
+	bar.OnMousePressEvent(func(super func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
+		if ev.Button() != qt.LeftButton {
+			return
+		}
+		pt := ev.Position().ToPoint()
+		origin := func(w *qt.QWidget) *qt.QPoint { return w.MapTo2(bar, qt.NewQPoint2(0, 0)) }
+		near := func(w *qt.QWidget, width, pad int) bool {
+			o := origin(w)
+			return w.IsVisible() && qt.NewQRect4(o.X()-pad, o.Y()-pad, width+2*pad, w.Height()+2*pad).ContainsWithQPoint(pt)
+		}
+		text := func(l *qt.QLabel) int { return min(l.Width(), l.SizeHint().Width()) }
+		album := func() {
+			if np.albumID != "" {
+				g.activate("album:" + np.albumID)
+			}
+		}
+		switch {
+		case pt.Y() < origin(np.artist.QWidget).Y() && near(np.title.QWidget, text(np.title), 12):
+			album()
+		case near(np.artist.QWidget, text(np.artist), 12):
+			if np.artistLink != "" && pt.X()-origin(np.artist.QWidget).X() < np.artist.FontMetrics().HorizontalAdvance(np.artistText)+8 {
+				g.activate(np.artistLink)
+			} else {
+				album()
+			}
+		case near(controls, controls.Width(), 18), near(np.fav.QWidget, np.fav.Width(), 10), near(np.toggle.QWidget, np.toggle.Width(), 10),
+			near(speaker.QWidget, speaker.Width(), 10), near(np.volume.QWidget, np.volume.Width(), 12):
+		case np.lengthUs > 0:
+			at := ev.Position().X() / float64(bar.Width()) * float64(np.lengthUs)
+			g.seekTo(time.Duration(at) * time.Microsecond)
+			bar.Update()
+		}
+	})
 	narrow := false
 	bar.OnResizeEvent(func(super func(*qt.QResizeEvent), ev *qt.QResizeEvent) {
 		super(ev)
@@ -1126,6 +1155,10 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		return fmt.Sprintf(`<a href="%s" style="color:#a7a7a7; text-decoration:none">%s</a>`, href, html.EscapeString(text))
 	}
 	artistID, _ := md["qobuz:artistId"].Value().(int64)
+	np.artistText, np.artistLink = strings.Join(artists, ", "), ""
+	if artistID != 0 {
+		np.artistLink = fmt.Sprint("artist:", artistID)
+	}
 	np.artist.SetText(dim(fmt.Sprint("artist:", artistID), strings.Join(artists, ", ")) + "  ·  " + dim("album:"+np.albumID, str("xesam:album")))
 	np.play.SetIcon(map[bool]*qt.QIcon{true: np.pauseIcon, false: np.playIcon}[status == "Playing"])
 	np.lengthUs = length
