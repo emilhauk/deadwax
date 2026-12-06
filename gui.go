@@ -920,16 +920,6 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 			g.paintProgress(int64(at))
 		}
 	})
-	gap := qt.NewQWidget2()
-
-	l.AddWidget(np.cover.QWidget)
-	l.AddLayout2(text.QLayout, 2)
-	l.AddWidget(prev.QWidget)
-	l.AddWidget(np.play.QWidget)
-	l.AddWidget(next.QWidget)
-	l.AddWidget2(gap, 2)
-	l.AddWidget(np.times.QWidget)
-
 	np.fav = qt.NewQPushButton3("♥")
 	np.fav.SetObjectName(*qt.NewQAnyStringView3("fav"))
 	np.fav.SetToolTip("Favorite this track")
@@ -949,8 +939,6 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.volume.OnValueChanged(func(v int) {
 		g.mpris2("org.freedesktop.DBus.Properties.Set", playerIface, "Volume", dbus.MakeVariant(float64(v)/100))
 	})
-	l.AddWidget(np.fav.QWidget)
-	l.AddWidget(np.volume.QWidget)
 	np.artist.SetTextFormat(qt.RichText)
 	np.artist.OnLinkActivated(g.activate)
 
@@ -960,30 +948,55 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.toggle.SetCheckable(true)
 	np.toggle.SetFocusPolicy(qt.NoFocus)
 	np.toggle.OnClicked(func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
-	l.AddWidget(np.toggle.QWidget)
 
-	for _, t := range []*qt.QLabel{np.title, np.artist} {
-		t.SetMinimumWidth(0)
-		t.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+	group := func(ws ...*qt.QWidget) (*qt.QWidget, *qt.QHBoxLayout) {
+		w := qt.NewQWidget2()
+		row := qt.NewQHBoxLayout(w)
+		row.SetContentsMargins(0, 0, 0, 0)
+		row.SetSpacing(14)
+		for _, c := range ws {
+			row.AddWidget(c)
+		}
+		return w, row
 	}
+	left, leftRow := group(np.cover.QWidget)
+	leftRow.AddLayout2(text.QLayout, 1)
+	controls, _ := group(prev.QWidget, np.play.QWidget, next.QWidget)
+	right, rightRow := group(np.fav.QWidget, np.volume.QWidget)
+	rightRow.InsertStretch(0)
+	for _, w := range []*qt.QWidget{np.title.QWidget, np.artist.QWidget, left, right} {
+		w.SetMinimumWidth(0)
+		w.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+	}
+	l.AddWidget2(left, 1)
+
+	arrange := func(narrow bool) {
+		for _, w := range []*qt.QWidget{np.times.QWidget, controls, np.toggle.QWidget, right} {
+			l.RemoveWidget(w)
+			below.RemoveWidget(w)
+			rightRow.RemoveWidget(w)
+		}
+		if narrow {
+			np.times.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+			l.AddWidget(np.toggle.QWidget)
+			below.AddWidget2(np.times.QWidget, 1)
+			below.AddWidget(controls)
+			below.AddWidget2(right, 1)
+		} else {
+			np.times.SetSizePolicy2(qt.QSizePolicy__Preferred, qt.QSizePolicy__Preferred)
+			rightRow.InsertWidget(1, np.times.QWidget)
+			rightRow.AddWidget(np.toggle.QWidget)
+			l.AddWidget(controls)
+			l.AddWidget2(right, 1)
+		}
+	}
+	arrange(false)
 	narrow := false
 	bar.OnResizeEvent(func(super func(*qt.QResizeEvent), ev *qt.QResizeEvent) {
 		super(ev)
-		if n := bar.Width() < 700; n != narrow {
+		if n := bar.Width() < 860; n != narrow {
 			narrow = n
-			gap.SetVisible(!narrow)
-			for _, w := range []*qt.QWidget{np.times.QWidget, np.fav.QWidget, np.volume.QWidget} {
-				l.RemoveWidget(w)
-				below.RemoveWidget(w)
-				switch {
-				case !narrow:
-					l.InsertWidget(l.Count()-1, w)
-				case w == np.times.QWidget:
-					below.AddWidget2(w, 1)
-				default:
-					below.AddWidget(w)
-				}
-			}
+			arrange(narrow)
 		}
 	})
 
