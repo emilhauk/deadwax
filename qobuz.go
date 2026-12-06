@@ -68,6 +68,23 @@ func newClient() (*Client, error) {
 }
 
 func (c *Client) get(endpoint string, q url.Values, out any) error {
+	body, err := cached(endpoint, apiBase+endpoint+"?"+q.Encode(), apiTTL, func() ([]byte, error) { return c.call(endpoint, q) })
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, out)
+}
+
+func (c *Client) send(endpoint string, q url.Values, out any) error {
+	body, err := c.call(endpoint, q)
+	if err != nil {
+		return err
+	}
+	dropCache("favorite/", "playlist/", "user/")
+	return json.Unmarshal(body, out)
+}
+
+func (c *Client) call(endpoint string, q url.Values) ([]byte, error) {
 	q.Set("app_id", c.cfg.AppID)
 	req, _ := http.NewRequest("GET", apiBase+endpoint+"?"+q.Encode(), nil)
 	req.Header.Set("X-App-Id", c.cfg.AppID)
@@ -76,19 +93,19 @@ func (c *Client) get(endpoint string, q url.Values, out any) error {
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if res.StatusCode != 200 {
 		var e struct{ Message string }
 		json.Unmarshal(body, &e)
-		return fmt.Errorf("qobuz %s: %d %s", endpoint, res.StatusCode, e.Message)
+		return nil, fmt.Errorf("qobuz %s: %d %s", endpoint, res.StatusCode, e.Message)
 	}
-	return json.Unmarshal(body, out)
+	return body, nil
 }
 
 type Image struct {
@@ -200,7 +217,7 @@ func (c *Client) Login(email, password string) error {
 	var r struct {
 		Token string `json:"user_auth_token"`
 	}
-	if err := c.get("user/login", url.Values{"email": {email}, "password": {hex.EncodeToString(sum[:])}}, &r); err != nil {
+	if err := c.send("user/login", url.Values{"email": {email}, "password": {hex.EncodeToString(sum[:])}}, &r); err != nil {
 		return err
 	}
 	c.cfg.Token = r.Token
@@ -304,11 +321,11 @@ func (c *Client) User() (u User, err error) {
 
 func (c *Client) SetFavorite(kind, id string, on bool) error {
 	endpoint := map[bool]string{true: "favorite/create", false: "favorite/delete"}[on]
-	return c.get(endpoint, url.Values{kind + "_ids": {id}}, &struct{}{})
+	return c.send(endpoint, url.Values{kind + "_ids": {id}}, &struct{}{})
 }
 
 func (c *Client) CreatePlaylist(name string) (p Playlist, err error) {
-	err = c.get("playlist/create", url.Values{"name": {name}, "is_public": {"false"}}, &p)
+	err = c.send("playlist/create", url.Values{"name": {name}, "is_public": {"false"}}, &p)
 	return
 }
 
@@ -317,16 +334,16 @@ func (c *Client) RemovePlaylist(p Playlist, me int64) error {
 	if p.Owner.ID == me {
 		endpoint = "playlist/delete"
 	}
-	return c.get(endpoint, url.Values{"playlist_id": {fmt.Sprint(p.ID)}}, &struct{}{})
+	return c.send(endpoint, url.Values{"playlist_id": {fmt.Sprint(p.ID)}}, &struct{}{})
 }
 
 func (c *Client) AddToPlaylist(id int64, track string) error {
-	return c.get("playlist/addTracks", url.Values{"playlist_id": {fmt.Sprint(id)}, "track_ids": {track}}, &struct{}{})
+	return c.send("playlist/addTracks", url.Values{"playlist_id": {fmt.Sprint(id)}, "track_ids": {track}}, &struct{}{})
 }
 
 func (c *Client) RemoveFromPlaylist(entry string) error {
 	playlist, id, _ := strings.Cut(entry, "/")
-	return c.get("playlist/deleteTracks", url.Values{"playlist_id": {playlist}, "playlist_track_ids": {id}}, &struct{}{})
+	return c.send("playlist/deleteTracks", url.Values{"playlist_id": {playlist}, "playlist_track_ids": {id}}, &struct{}{})
 }
 
 type Favorites struct {
@@ -356,7 +373,7 @@ func (c *Client) StreamURL(trackID int64) (string, error) {
 	var r struct {
 		URL string `json:"url"`
 	}
-	err := c.get("track/getFileUrl", url.Values{
+	err := c.send("track/getFileUrl", url.Values{
 		"track_id": {id}, "format_id": {f}, "intent": {"stream"},
 		"request_ts": {ts}, "request_sig": {hex.EncodeToString(sum[:])},
 	}, &r)

@@ -4,15 +4,12 @@ import (
 	"cmp"
 	"fmt"
 	"html"
-	"io"
 	"log"
 	"math/rand/v2"
-	"net/http"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -127,30 +124,14 @@ type gui struct {
 	}
 }
 
-var (
-	coverMu    sync.Mutex
-	coverCache = map[string][]byte{}
-	coverSem   = make(chan struct{}, 8)
-)
+var coverSem = make(chan struct{}, 8)
 
 func fetchCover(u string) []byte {
-	coverMu.Lock()
-	b, ok := coverCache[u]
-	coverMu.Unlock()
-	if ok {
-		return b
-	}
-	coverSem <- struct{}{}
-	defer func() { <-coverSem }()
-	res, err := http.Get(u)
-	if err != nil {
-		return nil
-	}
-	defer res.Body.Close()
-	b, _ = io.ReadAll(res.Body)
-	coverMu.Lock()
-	coverCache[u] = b
-	coverMu.Unlock()
+	b, _ := cached("img", u, 0, func() ([]byte, error) {
+		coverSem <- struct{}{}
+		defer func() { <-coverSem }()
+		return fetchURL(u)
+	})
 	return b
 }
 
@@ -165,6 +146,7 @@ func pixmap(b []byte, w, h int) *qt.QPixmap {
 
 func runGUI() {
 	qt.NewQApplication(os.Args)
+	go pruneCache()
 	qt.QCoreApplication_SetApplicationName(appName)
 	qt.QGuiApplication_SetDesktopFileName("deadwax")
 
@@ -295,6 +277,13 @@ func (g *gui) shortcuts(win *qt.QWidget) {
 		qt.NewQShortcut2(qt.NewQKeySequence2(key), win.QObject).OnActivated(f)
 	}
 	on("Esc", g.goBack)
+	on("F5", func() {
+		if len(g.history) > 0 {
+			dropCache("")
+			g.refreshLibrary()
+			g.history[len(g.history)-1]()
+		}
+	})
 	on("Ctrl+F", func() { g.search.SetFocus(); g.search.SelectAll() })
 	on("Ctrl+L", func() { g.search.SetFocus(); g.search.SelectAll() })
 	on("Ctrl+Space", func() { g.mpris("PlayPause") })
@@ -634,15 +623,11 @@ func (g *gui) showHome() {
 func (g *gui) favoriteEvents(favs []Artist) []Event {
 	var out []Event
 	for _, a := range favs {
-		_, cached := eventCache.Load(g.c.cfg.country() + "/" + a.Name)
 		evs, err := g.c.cfg.events(a.Name, g.c.cfg.country())
 		if err != nil {
 			log.Print(err)
 		}
 		out = append(out, evs...)
-		if !cached && g.c.cfg.TicketmasterKey != "" {
-			time.Sleep(250 * time.Millisecond)
-		}
 	}
 	slices.SortStableFunc(out, func(a, b Event) int { return cmp.Compare(a.Date, b.Date) })
 	return out[:min(len(out), 20)]

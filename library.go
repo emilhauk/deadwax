@@ -194,6 +194,7 @@ func (g *gui) logout() {
 			conn.Object(busName, objPath).Call(rootIface+".Quit", dbus.FlagNoAutoStart)
 		}
 	}()
+	dropCache("")
 	g.c, g.me, g.favs, g.pls, g.history = nil, User{}, map[string]bool{}, nil, nil
 	g.back.SetVisible(false)
 	g.profile.SetText("?")

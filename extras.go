@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,20 +18,27 @@ var (
 	audioDBBase      = "https://www.theaudiodb.com/api/v1/json/123/"
 	ticketmasterBase = "https://app.ticketmaster.com/discovery/v2/"
 	extrasClient     = &http.Client{Timeout: 15 * time.Second}
-	artCache         sync.Map
-	eventCache       sync.Map
+	ticketmasterGate sync.Mutex
 )
 
-func getJSON(u string, out any) error {
+func fetchURL(u string) ([]byte, error) {
 	res, err := extrasClient.Get(u)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("%s: %s", res.Request.URL.Host, res.Status)
+		return nil, fmt.Errorf("%s: %s", res.Request.URL.Host, res.Status)
 	}
-	return json.NewDecoder(res.Body).Decode(out)
+	return io.ReadAll(res.Body)
+}
+
+func getJSON(group, u string, ttl time.Duration, fetch func() ([]byte, error), out any) error {
+	b, err := cached(group, u, ttl, fetch)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, out)
 }
 
 type ArtistArt struct {
@@ -39,13 +47,11 @@ type ArtistArt struct {
 }
 
 func artistArt(name string) (*ArtistArt, error) {
-	if v, ok := artCache.Load(name); ok {
-		return v.(*ArtistArt), nil
-	}
 	var r struct {
 		Artists []map[string]any `json:"artists"`
 	}
-	if err := getJSON(audioDBBase+"search.php?s="+url.QueryEscape(name), &r); err != nil {
+	u := audioDBBase + "search.php?s=" + url.QueryEscape(name)
+	if err := getJSON("audiodb", u, 7*24*time.Hour, func() ([]byte, error) { return fetchURL(u) }, &r); err != nil {
 		return nil, err
 	}
 	art := &ArtistArt{}
@@ -61,7 +67,6 @@ func artistArt(name string) (*ArtistArt, error) {
 			}
 		}
 	}
-	artCache.Store(name, art)
 	return art, nil
 }
 
@@ -93,10 +98,6 @@ func (c *Config) events(artist, country string) ([]Event, error) {
 	if c.TicketmasterKey == "" {
 		return nil, nil
 	}
-	key := country + "/" + artist
-	if v, ok := eventCache.Load(key); ok {
-		return v.([]Event), nil
-	}
 	q := url.Values{"apikey": {c.TicketmasterKey}, "keyword": {artist}, "classificationName": {"music"},
 		"sort": {"date,asc"}, "size": {"50"}}
 	if country != "" {
@@ -124,7 +125,13 @@ func (c *Config) events(artist, country string) ([]Event, error) {
 			} `json:"events"`
 		} `json:"_embedded"`
 	}
-	if err := getJSON(ticketmasterBase+"events.json?"+q.Encode(), &r); err != nil {
+	u := ticketmasterBase + "events.json?" + q.Encode()
+	if err := getJSON("ticketmaster", u, 12*time.Hour, func() ([]byte, error) {
+		ticketmasterGate.Lock()
+		defer ticketmasterGate.Unlock()
+		defer time.Sleep(250 * time.Millisecond)
+		return fetchURL(u)
+	}, &r); err != nil {
 		return nil, err
 	}
 	out := []Event{}
@@ -138,7 +145,6 @@ func (c *Config) events(artist, country string) ([]Event, error) {
 		}
 		out = append(out, ev)
 	}
-	eventCache.Store(key, out)
 	return out, nil
 }
 
