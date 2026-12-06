@@ -241,9 +241,6 @@ func (g *gui) renderTrack(t Track) {
 		title += " (" + t.Version + ")"
 	}
 	v.title.SetText(title)
-	link := func(href, text string) string {
-		return fmt.Sprintf(`<a href="%s" style="color:#e6e8ee; text-decoration:none">%s</a>`, href, html.EscapeString(text))
-	}
 	var links []string
 	if t.Performer != nil {
 		links = append(links, link(fmt.Sprint("artist:", t.Performer.ID), t.Performer.Name))
@@ -290,7 +287,7 @@ func (g *gui) setCover(u string) {
 	go func() {
 		b := fetchCover(u)
 		mainthread.Start(func() {
-			p := pixmap(b, coverSize)
+			p := pixmap(b, coverSize, coverSize)
 			if p == nil || u != v.coverURL {
 				return
 			}

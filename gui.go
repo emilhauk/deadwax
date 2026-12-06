@@ -1,11 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"html"
 	"io"
+	"log"
+	"math/rand/v2"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +29,8 @@ QLineEdit {
 	selection-background-color: #33ccff;
 }
 QLineEdit:focus { border: 1px solid rgba(51,204,255,0.55); }
-#title { font-size: 20pt; font-weight: 600; }
+#title { font-size: 26pt; font-weight: 700; }
+#browse { border-radius: 14px; }
 #sub, #npArtist { color: #a7a7a7; }
 #notice { color: #6a6a6a; font-size: 9pt; }
 #npBig { font-size: 24pt; font-weight: 700; }
@@ -59,17 +65,27 @@ QSlider::sub-page:horizontal {
 }
 QSlider::handle:horizontal { width: 12px; margin: -4px 0; border-radius: 6px; background: #ffffff; }
 QScrollBar:vertical { width: 6px; background: transparent; }
-QScrollBar::handle:vertical { background: rgba(255,255,255,0.15); border-radius: 3px; min-height: 30px; }
-QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; background: none; }
+QScrollBar:horizontal { height: 6px; background: transparent; }
+QScrollBar::handle { background: rgba(255,255,255,0.15); border-radius: 3px; min-height: 30px; min-width: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { height: 0; width: 0; background: none; }
 `
 
-const payloadRole = int(qt.UserRole)
+const (
+	payloadRole = int(qt.UserRole)
+	heroSize    = 230
+)
 
 type gui struct {
 	c       *Client
-	list    *qt.QListWidget
+	browse  *qt.QWidget
+	content *qt.QVBoxLayout
+	sects   []*sect
+	art     *qt.QLabel
+	logo    *qt.QLabel
 	title   *qt.QLabel
 	sub     *qt.QLabel
+	body    *qt.QLabel
+	more    string
 	back    *qt.QPushButton
 	playAll *qt.QPushButton
 	search  *qt.QLineEdit
@@ -122,12 +138,13 @@ func fetchCover(u string) []byte {
 	return b
 }
 
-func pixmap(b []byte, size int) *qt.QPixmap {
+func pixmap(b []byte, w, h int) *qt.QPixmap {
 	p := qt.NewQPixmap()
 	if len(b) == 0 || !p.LoadFromData4(b, "") {
 		return nil
 	}
-	return p.Scaled3(size, size, qt.KeepAspectRatioByExpanding, qt.SmoothTransformation)
+	p = p.Scaled3(w, h, qt.KeepAspectRatioByExpanding, qt.SmoothTransformation)
+	return p.Copy((p.Width()-w)/2, (p.Height()-h)/2, w, h)
 }
 
 func runGUI() {
@@ -156,39 +173,55 @@ func runGUI() {
 	top.AddWidget2(g.search.QWidget, 1)
 	root.AddLayout(top.QLayout)
 
-	browse := qt.NewQWidget2()
-	page := qt.NewQVBoxLayout(browse)
-	page.SetContentsMargins(0, 0, 0, 0)
-	page.SetSpacing(14)
+	g.browse = qt.NewQWidget2()
+	g.browse.SetObjectName(*qt.NewQAnyStringView3("browse"))
+	g.browse.SetAttribute(qt.WA_StyledBackground)
+	inner := qt.NewQWidget2()
+	page := qt.NewQVBoxLayout(inner)
+	page.SetContentsMargins(18, 18, 18, 18)
+	page.SetSpacing(22)
 	head := qt.NewQHBoxLayout2()
-	titles := qt.NewQVBoxLayout2()
-	titles.SetSpacing(2)
-	g.title = qt.NewQLabel2()
-	g.title.SetObjectName(*qt.NewQAnyStringView3("title"))
-	g.sub = qt.NewQLabel2()
-	g.sub.SetObjectName(*qt.NewQAnyStringView3("sub"))
-	titles.AddWidget(g.title.QWidget)
-	titles.AddWidget(g.sub.QWidget)
+	head.SetSpacing(24)
+	g.art = qt.NewQLabel2()
+	g.art.SetFixedSize2(heroSize, heroSize)
+	column := qt.NewQWidget2()
+	column.SetMaximumWidth(860)
+	titles := qt.NewQVBoxLayout(column)
+	titles.SetContentsMargins(0, 0, 0, 0)
+	titles.SetSpacing(8)
+	g.title = newLabel("title", qt.PlainText)
+	g.logo = qt.NewQLabel2()
+	g.sub = newLabel("sub", qt.RichText)
+	g.body = newLabel("", qt.RichText)
+	for _, l := range []*qt.QLabel{g.sub, g.body} {
+		l.OnLinkActivated(g.activate)
+	}
 	g.playAll = qt.NewQPushButton3("▶  Play")
 	g.playAll.SetObjectName(*qt.NewQAnyStringView3("playAll"))
 	g.playAll.SetFocusPolicy(qt.NoFocus)
 	g.playAll.OnClicked(func() { g.play(g.viewURI) })
-	head.AddLayout2(titles.QLayout, 1)
-	head.AddWidget(g.playAll.QWidget)
+	titles.AddStretch()
+	titles.AddWidget(g.title.QWidget)
+	titles.AddWidget(g.logo.QWidget)
+	titles.AddWidget(g.sub.QWidget)
+	titles.AddWidget(g.body.QWidget)
+	titles.AddWidget3(g.playAll.QWidget, 0, qt.AlignLeft)
+	head.AddWidget(g.art.QWidget)
+	head.AddWidget2(column, 1)
+	head.AddStretch()
 	page.AddLayout(head.QLayout)
-
-	g.list = qt.NewQListWidget2()
-	g.list.SetFrameShape(qt.QFrame__NoFrame)
-	g.list.SetVerticalScrollMode(qt.QAbstractItemView__ScrollPerPixel)
-	g.list.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
-	g.list.SetResizeMode(qt.QListView__Adjust)
-	g.list.SetMovement(qt.QListView__Static)
-	g.list.SetTextElideMode(qt.ElideRight)
-	g.list.OnItemActivated(func(it *qt.QListWidgetItem) { g.activate(it.Data(payloadRole).ToString()) })
-	page.AddWidget2(g.list.QWidget, 1)
+	sections := qt.NewQWidget2()
+	g.content = qt.NewQVBoxLayout(sections)
+	g.content.SetContentsMargins(0, 0, 0, 0)
+	g.content.SetSpacing(22)
+	page.AddWidget(sections)
+	page.AddStretchWithStretch(1)
+	outer := qt.NewQVBoxLayout(g.browse)
+	outer.SetContentsMargins(0, 0, 0, 0)
+	outer.AddWidget(scrollArea(inner).QWidget)
 
 	g.stack = qt.NewQStackedWidget2()
-	g.stack.AddWidget(browse)
+	g.stack.AddWidget(g.browse)
 	g.stack.AddWidget(g.nowPlayingPage())
 	root.AddWidget2(g.stack.QWidget, 1)
 
@@ -234,9 +267,15 @@ func (g *gui) shortcuts(win *qt.QWidget) {
 	on("Ctrl+Left", func() { g.mpris("Previous") })
 	on("Ctrl+N", func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
 	on("Down", func() {
-		if g.search.HasFocus() {
-			g.list.SetFocus()
-			g.list.SetCurrentRow(0)
+		if !g.search.HasFocus() {
+			return
+		}
+		for _, s := range g.sects {
+			if s.list.Count() > 0 {
+				s.list.SetFocus()
+				s.list.SetCurrentRow(0)
+				return
+			}
 		}
 	})
 }
@@ -263,175 +302,483 @@ func (g *gui) goBack() {
 
 func (g *gui) message(title, sub string) {
 	g.gen++
-	g.list.Clear()
+	for g.content.Count() > 0 {
+		if w := g.content.TakeAt(0).Widget(); w != nil {
+			w.Hide()
+			w.DeleteLater()
+		}
+	}
+	g.sects = nil
 	g.title.SetText(title)
+	g.title.Show()
+	g.logo.Hide()
 	g.sub.SetText(sub)
+	g.body.Hide()
+	g.art.Hide()
 	g.playAll.SetVisible(false)
+	g.browse.SetStyleSheet("")
 }
 
-func load[T any](g *gui, title string, fetch func() (T, error), render func(T)) {
-	g.message(title, "Loading…")
+func async[T any](g *gui, fetch func() (T, error), done func(T, error)) {
 	gen := g.gen
 	go func() {
 		v, err := fetch()
 		mainthread.Start(func() {
-			if gen != g.gen {
-				return
+			if gen == g.gen {
+				done(v, err)
 			}
-			if err != nil {
-				g.sub.SetText(err.Error())
-				return
-			}
-			g.sub.SetText("")
-			render(v)
 		})
 	}()
 }
 
-func (g *gui) grid() {
-	g.list.SetViewMode(qt.QListView__IconMode)
-	g.list.SetIconSize(qt.NewQSize2(170, 170))
-	g.list.SetGridSize(qt.NewQSize2(196, 236))
-	g.list.SetWordWrap(true)
+func load[T any](g *gui, title string, fetch func() (T, error), render func(T)) {
+	g.message(title, "Loading…")
+	async(g, fetch, func(v T, err error) {
+		g.sub.SetText("")
+		if err != nil {
+			g.sub.SetText(html.EscapeString(err.Error()))
+			return
+		}
+		render(v)
+	})
 }
 
-func (g *gui) rows() {
-	g.list.SetViewMode(qt.QListView__ListMode)
-	g.list.SetIconSize(qt.NewQSize2(44, 44))
-	g.list.SetGridSize(qt.NewQSize())
-	g.list.SetWordWrap(false)
+func fill[T any](g *gui, fetch func() (T, error), render func(T)) {
+	async(g, fetch, func(v T, err error) {
+		if err != nil {
+			log.Print(err)
+			return
+		}
+		render(v)
+	})
 }
 
-func (g *gui) add(text, payload, cover string) {
-	it := qt.NewQListWidgetItem7(text, g.list)
+func link(href, text string) string {
+	return fmt.Sprintf(`<a href="%s" style="color:#e6e8ee; text-decoration:none">%s</a>`, html.EscapeString(href), html.EscapeString(text))
+}
+
+const dot = `<span style="color:#a7a7a7">  ·  </span>`
+
+func (g *gui) hero(u string) {
+	if u == "" {
+		return
+	}
+	async(g, func() ([]byte, error) { return fetchCover(u), nil }, func(b []byte, _ error) {
+		p := pixmap(b, heroSize, heroSize)
+		if p == nil {
+			return
+		}
+		g.art.SetPixmap(p)
+		g.art.Show()
+		g.browse.SetStyleSheet(fmt.Sprintf(
+			"#browse { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:0.7 #121212); }", tint(p)))
+	})
+}
+
+var tags = regexp.MustCompile(`<[^>]*>`)
+
+func (g *gui) about(rich string) {
+	plain := strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(rich, " ")))
+	if plain == "" {
+		return
+	}
+	g.more = rich
+	if r := []rune(plain); len(r) > 420 {
+		rich = html.EscapeString(string(r[:420])) + "… " + link("more:", "Read more")
+	}
+	g.body.SetText(rich)
+	g.body.Show()
+}
+
+type sect struct {
+	box  *qt.QWidget
+	list *qt.QListWidget
+	rows bool
+}
+
+func (g *gui) sect(title string, rows bool, w, h, text int) *sect {
+	s := &sect{box: qt.NewQWidget2(), list: qt.NewQListWidget2(), rows: rows}
+	col := qt.NewQVBoxLayout(s.box)
+	col.SetContentsMargins(0, 0, 0, 0)
+	col.SetSpacing(8)
+	if title != "" {
+		head := newLabel("section", qt.PlainText)
+		head.SetText(title)
+		col.AddWidget(head.QWidget)
+	}
+	col.AddWidget(s.list.QWidget)
+
+	l := s.list
+	l.SetFrameShape(qt.QFrame__NoFrame)
+	l.SetVerticalScrollBarPolicy(qt.ScrollBarAlwaysOff)
+	l.SetTextElideMode(qt.ElideRight)
+	if rows {
+		l.SetHorizontalScrollBarPolicy(qt.ScrollBarAlwaysOff)
+	} else {
+		l.SetViewMode(qt.QListView__IconMode)
+		l.SetFlow(qt.QListView__LeftToRight)
+		l.SetWrapping(false)
+		l.SetMovement(qt.QListView__Static)
+		l.SetWordWrap(true)
+		l.SetHorizontalScrollMode(qt.QAbstractItemView__ScrollPerPixel)
+		l.SetGridSize(qt.NewQSize2(w+26, h+text))
+		l.SetFixedHeight(h + text + 12)
+	}
+	l.SetIconSize(qt.NewQSize2(w, h))
+	l.OnItemActivated(func(it *qt.QListWidgetItem) { g.activate(it.Data(payloadRole).ToString()) })
+	l.OnWheelEvent(func(super func(*qt.QWheelEvent), ev *qt.QWheelEvent) {
+		if rows || ev.AngleDelta().X() == 0 {
+			ev.Ignore()
+			return
+		}
+		super(ev)
+	})
+	s.box.Hide()
+	g.content.AddWidget(s.box)
+	g.sects = append(g.sects, s)
+	return s
+}
+
+func (g *gui) shelf(title string) *sect { return g.sect(title, false, 170, 170, 66) }
+func (g *gui) rows(title string) *sect  { return g.sect(title, true, 44, 44, 0) }
+
+func (s *sect) fit() {
+	if s.rows {
+		s.list.SetFixedHeight(s.list.SizeHintForRow(0)*s.list.Count() + 4)
+	}
+}
+
+func (g *gui) add(s *sect, text, payload, cover string) {
+	it := qt.NewQListWidgetItem7(text, s.list)
 	it.SetData(payloadRole, qt.NewQVariant14(payload))
+	if !s.rows {
+		it.SetSizeHint(s.list.GridSize())
+	}
+	s.box.Show()
+	s.fit()
 	if cover == "" {
 		return
 	}
-	gen, size := g.gen, g.list.IconSize().Width()
-	go func() {
-		b := fetchCover(cover)
-		mainthread.Start(func() {
-			if gen != g.gen {
-				return
-			}
-			if p := pixmap(b, size); p != nil {
-				it.SetIcon(qt.NewQIcon2(p))
-			}
-		})
-	}()
+	size := s.list.IconSize()
+	async(g, func() ([]byte, error) { return fetchCover(cover), nil }, func(b []byte, _ error) {
+		if p := pixmap(b, size.Width(), size.Height()); p != nil {
+			it.SetIcon(qt.NewQIcon2(p))
+			s.fit()
+		}
+	})
 }
 
-func (g *gui) header(text string) {
-	it := qt.NewQListWidgetItem7(text, g.list)
-	it.SetFlags(qt.NoItemFlags)
-	f := it.Font()
-	f.SetBold(true)
-	it.SetFont(f)
+func (g *gui) addAlbum(s *sect, a Album) {
+	g.add(s, a.Title+"\n"+a.By(), "album:"+a.ID, a.Image.Small)
+}
+
+func (g *gui) addArtist(s *sect, a Artist) {
+	cover := ""
+	if a.Image != nil {
+		cover = cmp.Or(a.Image.Medium, a.Image.Small)
+	}
+	g.add(s, a.Name, fmt.Sprint("artist:", a.ID), cover)
+}
+
+func (g *gui) addPlaylist(s *sect, p Playlist) {
+	cover := ""
+	if len(p.Images) > 0 {
+		cover = p.Images[0]
+	}
+	g.add(s, p.Name+"\nPlaylist", fmt.Sprint("playlist:", p.ID), cover)
+}
+
+func (g *gui) addEvents(s *sect, evs []Event, withArtist bool) {
+	for _, e := range evs {
+		text := e.When() + "   ·   " + e.Where()
+		if withArtist {
+			text = e.When() + "   ·   " + e.Artist + "   ·   " + e.Where()
+		}
+		g.add(s, text, e.URL, "")
+	}
+}
+
+func (g *gui) addTracks(s *sect, uri string, ts []Track, covers bool, by string) {
+	for i, t := range ts {
+		text := fmt.Sprintf("%2d   %s", i+1, t.Title)
+		if t.Version != "" {
+			text += " (" + t.Version + ")"
+		}
+		if a := t.ArtistName(); a != by {
+			text += "  ·  " + a
+		}
+		cover := ""
+		if covers && t.Album != nil {
+			cover = t.Album.Image.Thumbnail
+		}
+		g.add(s, text+"   "+duration(t.Duration), fmt.Sprintf("play:%s?start=%d", uri, t.ID), cover)
+	}
+}
+
+var featured = [][2]string{
+	{"NEW RELEASES", "new-releases-full"},
+	{"PRESS AWARDS", "press-awards"},
+	{"EDITOR'S PICKS", "editor-picks"},
+	{"MOST STREAMED", "most-streamed"},
 }
 
 func (g *gui) showHome() {
-	type home struct {
-		fav Favorites
-		pls []Playlist
-	}
-	load(g, "Library", func() (h home, err error) {
-		if h.fav, err = g.c.Favorites(); err == nil {
-			h.pls, err = g.c.Playlists()
+	g.message("Home", "")
+	playlists := g.shelf("YOUR PLAYLISTS")
+	artists := g.shelf("FAVORITE ARTISTS")
+	albums := g.shelf("FAVORITE ALBUMS")
+	tracks := g.rows("FAVORITE TRACKS")
+	concerts := g.rows("UPCOMING CONCERTS · " + g.c.cfg.country())
+	similar := g.shelf("ARTISTS YOU MIGHT LIKE")
+
+	fill(g, g.c.Playlists, func(ps []Playlist) {
+		for _, p := range ps {
+			g.addPlaylist(playlists, p)
 		}
-		return
-	}, func(h home) {
-		g.grid()
-		for _, p := range h.pls {
-			cover := ""
-			if len(p.Images) > 0 {
-				cover = p.Images[0]
-			}
-			g.add(p.Name+"\nPlaylist", fmt.Sprint("playlist:", p.ID), cover)
-		}
-		for _, a := range h.fav.Albums.Items {
-			g.add(a.Title+"\n"+a.Artist.Name, "album:"+a.ID, a.Image.Small)
-		}
-		g.sub.SetText(fmt.Sprintf("%d playlists · %d albums", len(h.pls), len(h.fav.Albums.Items)))
 	})
+	async(g, g.c.Favorites, func(f Favorites, err error) {
+		if err != nil {
+			g.sub.SetText(html.EscapeString(err.Error()))
+			return
+		}
+		for _, a := range f.Artists.Items {
+			g.addArtist(artists, a)
+		}
+		for _, a := range f.Albums.Items {
+			g.addAlbum(albums, a)
+		}
+		for _, t := range f.Tracks.Items {
+			cover := ""
+			if t.Album != nil {
+				cover = t.Album.Image.Thumbnail
+			}
+			g.add(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover)
+		}
+		fill(g, func() ([]Event, error) { return g.favoriteEvents(f.Artists.Items), nil }, func(evs []Event) {
+			g.addEvents(concerts, evs, true)
+		})
+		fill(g, func() ([]Artist, error) { return g.suggestArtists(f.Artists.Items), nil }, func(as []Artist) {
+			for _, a := range as {
+				g.addArtist(similar, a)
+			}
+		})
+	})
+	for _, f := range featured {
+		s := g.shelf(f[0])
+		fill(g, func() ([]Album, error) { return g.c.Featured(f[1]) }, func(as []Album) {
+			for _, a := range as {
+				g.addAlbum(s, a)
+			}
+		})
+	}
+}
+
+func (g *gui) favoriteEvents(favs []Artist) []Event {
+	var out []Event
+	for _, a := range favs {
+		_, cached := eventCache.Load(g.c.cfg.country() + "/" + a.Name)
+		evs, err := g.c.cfg.events(a.Name, g.c.cfg.country())
+		if err != nil {
+			log.Print(err)
+		}
+		out = append(out, evs...)
+		if !cached && g.c.cfg.TicketmasterKey != "" {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Event) int { return cmp.Compare(a.Date, b.Date) })
+	return out[:min(len(out), 20)]
+}
+
+func (g *gui) suggestArtists(favs []Artist) []Artist {
+	seen := map[int64]bool{}
+	for _, a := range favs {
+		seen[a.ID] = true
+	}
+	var out []Artist
+	for _, i := range rand.Perm(len(favs))[:min(len(favs), 3)] {
+		sim, err := g.c.Similar(fmt.Sprint(favs[i].ID))
+		if err != nil {
+			log.Print(err)
+		}
+		for _, a := range sim {
+			if !seen[a.ID] {
+				seen[a.ID] = true
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 func (g *gui) showSearch(q string) {
 	load(g, "“"+q+"”", func() (SearchResult, error) { return g.c.Search(q) }, func(r SearchResult) {
-		g.rows()
-		if len(r.Artists.Items) > 0 {
-			g.header("Artists")
-			for _, a := range r.Artists.Items {
-				cover := ""
-				if a.Image != nil {
-					cover = a.Image.Small
-				}
-				g.add(a.Name, fmt.Sprint("artist:", a.ID), cover)
-			}
+		artists, albums, tracks, playlists := g.shelf("ARTISTS"), g.shelf("ALBUMS"), g.rows("TRACKS"), g.shelf("PLAYLISTS")
+		for _, a := range r.Artists.Items {
+			g.addArtist(artists, a)
 		}
-		if len(r.Albums.Items) > 0 {
-			g.header("Albums")
-			for _, a := range r.Albums.Items {
-				g.add(a.Title+"  ·  "+a.Artist.Name, "album:"+a.ID, a.Image.Thumbnail)
-			}
+		for _, a := range r.Albums.Items {
+			g.addAlbum(albums, a)
 		}
-		if len(r.Tracks.Items) > 0 {
-			g.header("Tracks")
-			for _, t := range r.Tracks.Items {
-				cover := ""
-				if t.Album != nil {
-					cover = t.Album.Image.Thumbnail
-				}
-				g.add(t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover)
+		for _, t := range r.Tracks.Items {
+			cover := ""
+			if t.Album != nil {
+				cover = t.Album.Image.Thumbnail
 			}
+			g.add(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover)
 		}
-		if len(r.Playlists.Items) > 0 {
-			g.header("Playlists")
-			for _, p := range r.Playlists.Items {
-				g.add(p.Name, fmt.Sprint("playlist:", p.ID), "")
-			}
+		for _, p := range r.Playlists.Items {
+			g.addPlaylist(playlists, p)
 		}
 	})
 }
 
-func duration(s int) string { return fmt.Sprintf("%d:%02d", s/60, s%60) }
+func year(date string) string { return date[:min(len(date), 4)] }
 
-func (g *gui) trackRows(uri string, ts []Track) {
-	g.rows()
-	g.viewURI = uri
-	g.playAll.SetVisible(true)
-	for i, t := range ts {
-		g.add(fmt.Sprintf("%2d   %s  ·  %s   %s", i+1, t.Title, t.ArtistName(), duration(t.Duration)),
-			fmt.Sprintf("play:%s?start=%d", uri, t.ID), "")
-	}
-}
+func duration(s int) string { return fmt.Sprintf("%d:%02d", s/60, s%60) }
 
 func (g *gui) showAlbum(id string) {
 	load(g, "Album", func() (Album, error) { return g.c.Album(id) }, func(a Album) {
 		g.title.SetText(a.Title)
-		g.sub.SetText(a.Artist.Name)
-		g.trackRows("qobuz://album/"+id, a.Tracks.Items)
+		meta := []string{link(fmt.Sprint("artist:", a.Artist.ID), a.Artist.Name)}
+		if a.Released != "" {
+			meta = append(meta, year(a.Released))
+		}
+		for _, n := range []*Named{a.Genre, a.Label} {
+			if n != nil {
+				meta = append(meta, html.EscapeString(n.Name))
+			}
+		}
+		meta = append(meta, fmt.Sprintf("%d tracks, %d min", a.TracksCount, a.Duration/60))
+		if q := quality(Track{BitDepth: a.BitDepth, SampleRate: a.SampleRate}, g.c.cfg.Format); q != "" {
+			meta = append(meta, `<span style="color:#33ccff">`+q+`</span>`)
+		}
+		g.sub.SetText(strings.Join(meta, dot))
+		g.hero(a.Image.Large)
+		about := a.Description
+		if len(a.Awards) > 0 {
+			var names []string
+			for _, aw := range a.Awards {
+				names = append(names, html.EscapeString(aw.Name))
+			}
+			about = "<p><b>Awards:</b> " + strings.Join(names, ", ") + "</p>" + about
+		}
+		g.about(about)
+
+		g.viewURI = "qobuz://album/" + id
+		g.playAll.SetVisible(a.Tracks != nil)
+		if a.Tracks != nil {
+			g.addTracks(g.rows(""), g.viewURI, a.Tracks.Items, false, a.Artist.Name)
+		}
+		if a.SameArtist != nil {
+			same := g.shelf("MORE BY " + strings.ToUpper(a.Artist.Name))
+			for _, o := range a.SameArtist.Items {
+				g.add(same, o.Title+"\n"+year(o.Released), "album:"+o.ID, o.Image.Small)
+			}
+		}
+		suggested := g.shelf("YOU MIGHT ALSO LIKE")
+		fill(g, func() ([]Album, error) { return g.c.Suggest(id) }, func(as []Album) {
+			for _, o := range as {
+				g.addAlbum(suggested, o)
+			}
+		})
 	})
 }
 
 func (g *gui) showPlaylist(id string) {
 	load(g, "Playlist", func() (Playlist, error) { return g.c.Playlist(id) }, func(p Playlist) {
 		g.title.SetText(p.Name)
-		g.trackRows("qobuz://playlist/"+id, p.Tracks.Items)
+		if len(p.Images) > 0 {
+			g.hero(p.Images[0])
+		}
+		if p.Tracks == nil {
+			return
+		}
+		g.sub.SetText(fmt.Sprintf("%d tracks", len(p.Tracks.Items)))
+		g.viewURI = "qobuz://playlist/" + id
+		g.playAll.SetVisible(true)
+		g.addTracks(g.rows(""), g.viewURI, p.Tracks.Items, true, "")
 	})
 }
 
 func (g *gui) showArtist(id string) {
 	load(g, "Artist", func() (Artist, error) { return g.c.Artist(id) }, func(a Artist) {
 		g.title.SetText(a.Name)
-		g.viewURI = "qobuz://artist/" + id
-		g.playAll.SetVisible(a.Tracks != nil && len(a.Tracks.Items) > 0)
-		g.grid()
-		if a.Albums != nil {
-			for _, al := range a.Albums.Items {
-				g.add(al.Title, "album:"+al.ID, al.Image.Small)
-			}
+		if a.Image != nil {
+			g.hero(a.Image.Large)
 		}
+		if a.Biography != nil {
+			g.about(a.Biography.Content)
+		}
+		var tickets []string
+		for _, s := range ticketSites(a.Name, g.c.cfg.country()) {
+			tickets = append(tickets, link(s[1], s[0]))
+		}
+		sub := "Tickets: " + strings.Join(tickets, dot)
+		g.sub.SetText(sub)
+
+		g.viewURI = "qobuz://artist/" + id
+		releases := map[string]*sect{"album": g.shelf("ALBUMS"), "live": g.shelf("LIVE"), "epSingle": g.shelf("EPS & SINGLES")}
+		popular, tour := g.rows("POPULAR"), g.rows("ON TOUR")
+		releases["compilation"] = g.shelf("COMPILATIONS")
+		photos, similar := g.sect("PHOTOS", false, 320, 180, 14), g.shelf("SIMILAR ARTISTS")
+		if a.Tracks != nil {
+			g.playAll.SetVisible(len(a.Tracks.Items) > 0)
+			seen := map[string]bool{}
+			top := slices.DeleteFunc(slices.Clone(a.Tracks.Items), func(t Track) bool {
+				dup := seen[t.Title]
+				seen[t.Title] = true
+				return dup
+			})
+			g.addTracks(popular, g.viewURI, top[:min(len(top), 5)], true, a.Name)
+		}
+		fill(g, func() ([]Releases, error) { return g.c.Releases(id) }, func(rs []Releases) {
+			for _, r := range rs {
+				if s := releases[r.Type]; s != nil && s.list.Count() == 0 {
+					for _, al := range r.Items {
+						g.add(s, al.Title+"\n"+year(al.Dates.Original), "album:"+al.ID, al.Image.Small)
+					}
+				}
+			}
+		})
+		fill(g, func() ([]Event, error) { return g.c.cfg.events(a.Name, "") }, func(evs []Event) {
+			g.addEvents(tour, evs[:min(len(evs), 12)], false)
+		})
+		fill(g, func() ([]Artist, error) { return g.c.Similar(id) }, func(as []Artist) {
+			for _, o := range as {
+				g.addArtist(similar, o)
+			}
+		})
+		fill(g, func() (*ArtistArt, error) { return artistArt(a.Name) }, func(art *ArtistArt) {
+			var meta []string
+			for _, s := range []string{art.Genre, art.Origin} {
+				if s != "" {
+					meta = append(meta, html.EscapeString(s))
+				}
+			}
+			if art.Formed != "" && art.Formed != "0" {
+				meta = append(meta, "Since "+html.EscapeString(art.Formed))
+			}
+			if w := art.Website; w != "" {
+				if !strings.Contains(w, "://") {
+					w = "https://" + w
+				}
+				meta = append(meta, link(w, strings.TrimPrefix(art.Website, "www.")))
+			}
+			g.sub.SetText(strings.Join(append(meta, sub), dot))
+			for _, u := range art.Photos {
+				g.add(photos, "", u, u+"/medium")
+			}
+			if art.Logo != "" {
+				async(g, func() ([]byte, error) { return fetchCover(art.Logo + "/medium"), nil }, func(b []byte, _ error) {
+					if p := qt.NewQPixmap(); len(b) > 0 && p.LoadFromData4(b, "") {
+						g.logo.SetPixmap(p.Scaled3(420, 90, qt.KeepAspectRatio, qt.SmoothTransformation))
+						g.logo.Show()
+						g.title.Hide()
+					}
+				})
+			}
+		})
 	})
 }
 
@@ -446,13 +793,17 @@ func (g *gui) activate(payload string) {
 		g.navigate(func() { g.showPlaylist(arg) })
 	case "play":
 		g.play(arg)
+	case "more":
+		g.body.SetText(g.more)
+	case "http", "https":
+		qt.QDesktopServices_OpenUrl(qt.NewQUrl3(payload))
 	}
 }
 
 func (g *gui) play(uri string) {
 	go func() {
 		if err := playURI(uri); err != nil {
-			mainthread.Start(func() { g.sub.SetText(err.Error()) })
+			mainthread.Start(func() { g.sub.SetText(html.EscapeString(err.Error())) })
 		}
 	}()
 }
@@ -603,7 +954,7 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		go func() {
 			b := fetchCover(art)
 			mainthread.Start(func() {
-				if p := pixmap(b, 52); p != nil && art == np.coverURL {
+				if p := pixmap(b, 52, 52); p != nil && art == np.coverURL {
 					np.cover.SetPixmap(p)
 				}
 			})

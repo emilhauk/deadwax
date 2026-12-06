@@ -22,6 +22,9 @@ type Config struct {
 	AppSecret string `json:"app_secret"`
 	Token     string `json:"user_auth_token"`
 	Format    int    `json:"format_id"`
+
+	TicketmasterKey string `json:"ticketmaster_key,omitempty"`
+	Country         string `json:"country,omitempty"`
 }
 
 func configDir() string {
@@ -88,6 +91,7 @@ func (c *Client) get(endpoint string, q url.Values, out any) error {
 
 type Image struct {
 	Small     string `json:"small"`
+	Medium    string `json:"medium"`
 	Thumbnail string `json:"thumbnail"`
 	Large     string `json:"large"`
 }
@@ -103,9 +107,6 @@ type Artist struct {
 	Biography *struct {
 		Content string `json:"content"`
 	} `json:"biography"`
-	Albums *struct {
-		Items []Album `json:"items"`
-	} `json:"albums"`
 	Tracks *struct {
 		Items []Track `json:"items"`
 	} `json:"tracks"`
@@ -127,6 +128,24 @@ type Album struct {
 	Duration    int     `json:"duration"`
 	UPC         string  `json:"upc"`
 	Awards      []Named `json:"awards"`
+	BitDepth    int     `json:"maximum_bit_depth"`
+	SampleRate  float64 `json:"maximum_sampling_rate"`
+	Artists     []Named `json:"artists"`
+	SameArtist  *struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Title    string `json:"title"`
+			Image    Image  `json:"image"`
+			Released string `json:"release_date_original"`
+		} `json:"items"`
+	} `json:"albums_same_artist"`
+}
+
+func (a Album) By() string {
+	if a.Artist.Name == "" && len(a.Artists) > 0 {
+		return a.Artists[0].Name
+	}
+	return a.Artist.Name
 }
 
 type Track struct {
@@ -195,7 +214,10 @@ func (c *Client) Search(q string) (r SearchResult, err error) {
 }
 
 func (c *Client) Album(id string) (a Album, err error) {
-	err = c.get("album/get", url.Values{"album_id": {id}}, &a)
+	err = c.get("album/get", url.Values{"album_id": {id}, "extra": {"albumsFromSameArtist"}}, &a)
+	if a.Tracks == nil {
+		return
+	}
 	for i := range a.Tracks.Items {
 		t := &a.Tracks.Items[i]
 		if t.Album == nil {
@@ -211,8 +233,52 @@ func (c *Client) Track(id string) (t Track, err error) {
 }
 
 func (c *Client) Artist(id string) (a Artist, err error) {
-	err = c.get("artist/get", url.Values{"artist_id": {id}, "extra": {"albums,tracks"}, "limit": {"50"}}, &a)
+	err = c.get("artist/get", url.Values{"artist_id": {id}, "extra": {"tracks"}, "limit": {"50"}}, &a)
 	return
+}
+
+type Releases struct {
+	Type  string `json:"type"`
+	Items []struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+		Image Image  `json:"image"`
+		Dates struct {
+			Original string `json:"original"`
+		} `json:"dates"`
+	} `json:"items"`
+}
+
+func (c *Client) Releases(artistID string) ([]Releases, error) {
+	var r struct {
+		Releases []Releases `json:"releases"`
+	}
+	err := c.get("artist/page", url.Values{"artist_id": {artistID}, "sort": {"release_date"}}, &r)
+	return r.Releases, err
+}
+
+func (c *Client) Similar(id string) ([]Artist, error) {
+	var r struct {
+		Artists page[Artist] `json:"artists"`
+	}
+	err := c.get("artist/getSimilarArtists", url.Values{"artist_id": {id}, "limit": {"12"}}, &r)
+	return r.Artists.Items, err
+}
+
+func (c *Client) Featured(kind string) ([]Album, error) {
+	var r struct {
+		Albums page[Album] `json:"albums"`
+	}
+	err := c.get("album/getFeatured", url.Values{"type": {kind}, "limit": {"20"}}, &r)
+	return r.Albums.Items, err
+}
+
+func (c *Client) Suggest(albumID string) ([]Album, error) {
+	var r struct {
+		Albums page[Album] `json:"albums"`
+	}
+	err := c.get("album/suggest", url.Values{"album_id": {albumID}}, &r)
+	return r.Albums.Items, err
 }
 
 func (c *Client) Playlist(id string) (p Playlist, err error) {
