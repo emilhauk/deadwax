@@ -113,7 +113,6 @@ type gui struct {
 		play                 *qt.QPushButton
 		playIcon, pauseIcon  *qt.QIcon
 		bar                  *qt.QWidget
-		fill                 string
 		lengthUs             int64
 		toggle, fav          *qt.QPushButton
 		volume               *qt.QSlider
@@ -908,12 +907,37 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.play.SetFixedSize2(40, 40)
 
 	np.bar = bar
+	bar.OnPaintEvent(func(super func(*qt.QPaintEvent), ev *qt.QPaintEvent) {
+		super(ev)
+		if np.lengthUs <= 0 {
+			return
+		}
+		w, h := float64(bar.Width()), float64(bar.Height())
+		x := w * min(float64(g.position()/time.Microsecond)/float64(np.lengthUs), 1)
+		p := qt.NewQPainter2(bar.QPaintDevice)
+		defer p.End()
+		p.SetRenderHint(qt.QPainter__Antialiasing)
+		clip := qt.NewQPainterPath()
+		clip.AddRoundedRect2(1, 1, w-2, h-2, 13, 13)
+		p.SetClipPath(clip)
+		fill := qt.NewQLinearGradient3(0, 0, x, 0)
+		fill.SetColorAt(0, qt.NewQColor6("#15303b"))
+		fill.SetColorAt(1, qt.NewQColor6("#16443a"))
+		p.FillRect(qt.NewQRectF4(0, 0, x, h), qt.NewQBrush10(fill.QGradient))
+	})
+	smooth := qt.NewQTimer()
+	smooth.OnTimeout(func() {
+		if np.playing {
+			bar.Update()
+		}
+	})
+	smooth.Start(50)
 	bar.SetToolTip("Click to seek")
 	bar.OnMousePressEvent(func(super func(*qt.QMouseEvent), ev *qt.QMouseEvent) {
 		if np.lengthUs > 0 && ev.Button() == qt.LeftButton {
 			at := ev.Position().X() / float64(bar.Width()) * float64(np.lengthUs)
 			g.seekTo(time.Duration(at) * time.Microsecond)
-			g.paintProgress(int64(at))
+			bar.Update()
 		}
 	})
 	np.fav = iconButton("heart", iconDim, iconOn)
@@ -1073,7 +1097,7 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 		np.artist.SetText("")
 		np.times.SetText("")
 		np.lengthUs = 0
-		g.paintProgress(0)
+		np.bar.Update()
 		np.play.SetIcon(np.playIcon)
 		return
 	}
@@ -1088,9 +1112,6 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 	np.artist.SetText(dim(fmt.Sprint("artist:", artistID), strings.Join(artists, ", ")) + "  ·  " + dim("album:"+np.albumID, str("xesam:album")))
 	np.play.SetIcon(map[bool]*qt.QIcon{true: np.pauseIcon, false: np.playIcon}[status == "Playing"])
 	np.lengthUs = length
-	if time.Since(np.seekAt) > 1500*time.Millisecond {
-		g.paintProgress(pos)
-	}
 	np.times.SetText(duration(int(pos/1e6)) + " / " + duration(int(length/1e6)))
 
 	if art := str("mpris:artUrl"); art != np.coverURL {
@@ -1103,19 +1124,6 @@ func (g *gui) renderPlayer(props map[string]dbus.Variant) {
 				}
 			})
 		}()
-	}
-}
-
-func (g *gui) paintProgress(posUs int64) {
-	fill := ""
-	if np := &g.np; np.lengthUs > 0 {
-		at := min(float64(posUs)/float64(np.lengthUs), 1)
-		fill = fmt.Sprintf("#bar { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #15303b, stop:%.4f #16443a, stop:%.4f #181818, stop:1 #181818); }",
-			at, min(at+0.0005, 1))
-	}
-	if fill != g.np.fill {
-		g.np.fill = fill
-		g.np.bar.SetStyleSheet(fill)
 	}
 }
 
