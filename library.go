@@ -182,6 +182,7 @@ func (g *gui) profileMenu() {
 		m.AddSeparator()
 		m.AddActionWithText("Log out").OnTriggered(g.logout)
 	}
+	m.AddActionWithText("Stats for nerds").OnTriggered(g.toggleNetPanel)
 	m.AddActionWithText("Quit").OnTriggered(qt.QCoreApplication_Quit)
 	m.ExecWithPos(g.profile.MapToGlobalWithQPoint(qt.NewQPoint2(0, g.profile.Height()+6)))
 }

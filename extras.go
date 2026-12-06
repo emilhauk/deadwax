@@ -17,7 +17,7 @@ import (
 var (
 	audioDBBase      = "https://www.theaudiodb.com/api/v1/json/123/"
 	ticketmasterBase = "https://app.ticketmaster.com/discovery/v2/"
-	extrasClient     = &http.Client{Timeout: 15 * time.Second}
+	extrasClient     = &http.Client{Timeout: 15 * time.Second, Transport: logTransport{}}
 	ticketmasterGate sync.Mutex
 )
 

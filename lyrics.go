@@ -35,7 +35,7 @@ type lrclibTrack struct {
 
 var (
 	lrclibBase   = "https://lrclib.net/api/"
-	lyricsClient = &http.Client{Timeout: 15 * time.Second}
+	lyricsClient = &http.Client{Timeout: 15 * time.Second, Transport: logTransport{}}
 	lyricsCache  sync.Map
 )
 

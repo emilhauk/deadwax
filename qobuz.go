@@ -64,7 +64,7 @@ func newClient() (*Client, error) {
 	if cfg.AppID == "" || cfg.AppSecret == "" {
 		return nil, fmt.Errorf("set app_id and app_secret in %s", filepath.Join(configDir(), "config.json"))
 	}
-	return &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}}, nil
+	return &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second, Transport: logTransport{}}}, nil
 }
 
 func (c *Client) get(endpoint string, q url.Values, out any) error {

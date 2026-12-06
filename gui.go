@@ -30,6 +30,9 @@ QLineEdit:focus { border: 1px solid rgba(51,204,255,0.55); }
 #browse { border-radius: 14px; }
 #sub, #npArtist { color: #a7a7a7; }
 #notice { color: #6a6a6a; font-size: 9pt; }
+#mono { font-family: monospace; font-size: 9pt; }
+QPlainTextEdit { background: #181818; border-radius: 10px; padding: 8px; selection-background-color: #33ccff; }
+QSplitter::handle { background: transparent; width: 10px; }
 #npBig { font-size: 24pt; font-weight: 700; }
 #npLinks { font-size: 13pt; }
 #quality { color: #33ccff; font-size: 9pt; font-weight: 600; }
@@ -101,6 +104,7 @@ type gui struct {
 	search  *qt.QLineEdit
 
 	stack *qt.QStackedWidget
+	net   *qt.QWidget
 	view  npView
 
 	gen     int
@@ -288,6 +292,7 @@ func (g *gui) shortcuts(win *qt.QWidget) {
 	on("Ctrl+Space", func() { g.mpris("PlayPause") })
 	on("Ctrl+Right", func() { g.mpris("Next") })
 	on("Ctrl+Left", func() { g.mpris("Previous") })
+	on("F12", g.toggleNetPanel)
 	on("Ctrl+N", func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
 	on("Down", func() {
 		if !g.search.HasFocus() {
