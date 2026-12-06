@@ -52,6 +52,13 @@ func glyph(name, color string) *qt.QPixmap {
 		stroke.CubicTo2(16.3, 10.5, 16.3, 13.5, 14.5, 15)
 		stroke.MoveTo2(17, 6.5)
 		stroke.CubicTo2(20.6, 9.5, 20.6, 14.5, 17, 17.5)
+	case "share":
+		path.AddEllipse2(15, 2.5, 5.5, 5.5)
+		path.AddEllipse2(3.5, 9.25, 5.5, 5.5)
+		path.AddEllipse2(15, 16, 5.5, 5.5)
+		stroke.MoveTo2(17.75, 5.25)
+		stroke.LineTo2(6.25, 12)
+		stroke.LineTo2(17.75, 18.75)
 	case "expand":
 		stroke.MoveTo2(6, 15)
 		stroke.LineTo2(12, 9)

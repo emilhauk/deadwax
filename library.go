@@ -71,6 +71,7 @@ func (g *gui) showFavorite(key string) {
 	g.favKey = key
 	g.syncFavorites()
 	g.fav.Show()
+	g.share.Show()
 }
 
 func (g *gui) syncFavorites() {
@@ -101,6 +102,7 @@ func (g *gui) itemMenu(it *qt.QListWidgetItem, at *qt.QPoint) {
 			label = "Remove from favorites"
 		}
 		m.AddActionWithText(label).OnTriggered(func() { g.setFavorite(key, !g.favs[key]) })
+		g.addShare(m, kind, id)
 	case "playlist":
 		i := slices.IndexFunc(g.pls, func(p Playlist) bool { return fmt.Sprint(p.ID) == id })
 		if i < 0 {

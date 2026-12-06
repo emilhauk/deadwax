@@ -87,6 +87,7 @@ type gui struct {
 	win     *qt.QWidget
 	profile *qt.QPushButton
 	fav     *qt.QPushButton
+	share   *qt.QPushButton
 	favKey  string
 	favs    map[string]bool
 	pls     []Playlist
@@ -226,6 +227,16 @@ func runGUI() {
 	actions := qt.NewQHBoxLayout2()
 	actions.AddWidget(g.playAll.QWidget)
 	actions.AddWidget(g.fav.QWidget)
+	g.share = iconButton("share", iconLight, "")
+	g.share.SetToolTip("Share")
+	g.share.OnClicked(func() {
+		m := qt.NewQMenu(g.win)
+		defer m.DeleteLater()
+		kind, id, _ := strings.Cut(g.favKey, ":")
+		g.addShare(m, kind, id)
+		m.ExecWithPos(qt.QCursor_Pos())
+	})
+	actions.AddWidget(g.share.QWidget)
 	actions.AddStretch()
 	titles.AddLayout(actions.QLayout)
 	head.AddWidget(g.art.QWidget)
@@ -350,6 +361,7 @@ func (g *gui) message(title, sub string) {
 	g.body.Hide()
 	g.art.Hide()
 	g.fav.Hide()
+	g.share.Hide()
 	g.favKey = ""
 	g.playAll.SetVisible(false)
 	g.browse.SetStyleSheet("")
