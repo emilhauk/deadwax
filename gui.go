@@ -17,7 +17,9 @@ import (
 	"github.com/mappu/miqt/qt6/mainthread"
 )
 
-const style = `
+const tipStyle = `QToolTip { background: #242424; color: #f2f2f2; border: 1px solid #3a3a3a; padding: 4px 8px; }`
+
+const style = tipStyle + `
 #root { background: #121212; }
 * { color: #f2f2f2; font-size: 11pt; }
 QLineEdit {
@@ -154,7 +156,7 @@ func pixmap(b []byte, w, h int) *qt.QPixmap {
 }
 
 func runGUI() {
-	qt.NewQApplication(os.Args)
+	qt.NewQApplication(os.Args).SetStyleSheet(tipStyle)
 	go pruneCache()
 	qt.QCoreApplication_SetApplicationName(appName)
 	qt.QGuiApplication_SetDesktopFileName("deadwax")
@@ -963,7 +965,6 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 		}
 	})
 	smooth.Start(50)
-	bar.SetToolTip("Click to seek")
 	np.fav = iconButton("heart", iconDim, iconOn)
 	np.fav.SetToolTip("Favorite this track")
 	np.fav.SetCheckable(true)
