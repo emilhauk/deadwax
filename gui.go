@@ -936,7 +936,12 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	np.artist.SetTextFormat(qt.RichText)
 	np.artist.OnLinkActivated(g.activate)
 
-	np.toggle = iconButton("lyrics", iconLight, iconOn)
+	np.toggle = iconButton("expand", iconLight, "")
+	expand := newIcon("expand", iconLight, "")
+	expand.AddPixmap3(glyph("collapse", iconOn), qt.QIcon__Normal, qt.QIcon__On)
+	np.toggle.SetIcon(expand)
+	speaker := qt.NewQLabel2()
+	speaker.SetPixmap(glyph("volume", iconDim).Scaled3(18, 18, qt.KeepAspectRatio, qt.SmoothTransformation))
 	np.toggle.SetToolTip("Now playing and lyrics (Ctrl+N)")
 	np.toggle.SetCheckable(true)
 	np.toggle.OnClicked(func() { g.showNowPlaying(g.stack.CurrentIndex() == 0) })
@@ -954,7 +959,8 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	left, leftRow := group(np.cover.QWidget)
 	leftRow.AddLayout2(text.QLayout, 1)
 	controls, _ := group(prev.QWidget, np.play.QWidget, next.QWidget)
-	right, rightRow := group(np.fav.QWidget, np.volume.QWidget)
+	right, rightRow := group(speaker.QWidget, np.volume.QWidget)
+	rightRow.SetSpacing(8)
 	rightRow.InsertStretch(0)
 	for _, w := range []*qt.QWidget{np.title.QWidget, np.artist.QWidget, left, right} {
 		w.SetMinimumWidth(0)
@@ -963,13 +969,14 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 	l.AddWidget2(left, 1)
 
 	arrange := func(narrow bool) {
-		for _, w := range []*qt.QWidget{np.times.QWidget, controls, np.toggle.QWidget, right} {
+		for _, w := range []*qt.QWidget{np.times.QWidget, controls, np.fav.QWidget, np.toggle.QWidget, right} {
 			l.RemoveWidget(w)
 			below.RemoveWidget(w)
 			rightRow.RemoveWidget(w)
 		}
 		if narrow {
 			np.times.SetSizePolicy2(qt.QSizePolicy__Ignored, qt.QSizePolicy__Preferred)
+			l.AddWidget(np.fav.QWidget)
 			l.AddWidget(np.toggle.QWidget)
 			below.AddWidget2(np.times.QWidget, 1)
 			below.AddWidget(controls)
@@ -977,6 +984,7 @@ func (g *gui) nowPlayingBar() *qt.QWidget {
 		} else {
 			np.times.SetSizePolicy2(qt.QSizePolicy__Preferred, qt.QSizePolicy__Preferred)
 			rightRow.InsertWidget(1, np.times.QWidget)
+			rightRow.AddWidget(np.fav.QWidget)
 			rightRow.AddWidget(np.toggle.QWidget)
 			l.AddWidget(controls)
 			l.AddWidget2(right, 1)

@@ -18,7 +18,7 @@ func glyph(name, color string) *qt.QPixmap {
 	p.SetRenderHint(qt.QPainter__Antialiasing)
 	p.Scale(scale, scale)
 	brush := qt.NewQBrush3(qt.NewQColor6(color))
-	path := qt.NewQPainterPath()
+	path, stroke := qt.NewQPainterPath(), qt.NewQPainterPath()
 	poly := func(pts ...float64) {
 		path.MoveTo2(pts[0], pts[1])
 		for i := 2; i < len(pts); i += 2 {
@@ -46,20 +46,29 @@ func glyph(name, color string) *qt.QPixmap {
 		path.CubicTo2(13, 5, 14.5, 4, 16.5, 4)
 		path.CubicTo2(18.5, 4, 21, 5.5, 21, 8.5)
 		path.CubicTo2(21, 11, 20, 14.5, 12, 20.5)
-	case "lyrics":
-		path.AddRoundedRect2(4, 6, 16, 2.4, 1.2, 1.2)
-		path.AddRoundedRect2(4, 10.8, 11, 2.4, 1.2, 1.2)
-		path.AddRoundedRect2(4, 15.6, 14, 2.4, 1.2, 1.2)
+	case "volume":
+		poly(3.5, 9.5, 7, 9.5, 11.5, 5.5, 11.5, 18.5, 7, 14.5, 3.5, 14.5)
+		stroke.MoveTo2(14.5, 9)
+		stroke.CubicTo2(16.3, 10.5, 16.3, 13.5, 14.5, 15)
+		stroke.MoveTo2(17, 6.5)
+		stroke.CubicTo2(20.6, 9.5, 20.6, 14.5, 17, 17.5)
+	case "expand":
+		stroke.MoveTo2(6, 15)
+		stroke.LineTo2(12, 9)
+		stroke.LineTo2(18, 15)
+	case "collapse":
+		stroke.MoveTo2(6, 9)
+		stroke.LineTo2(12, 15)
+		stroke.LineTo2(18, 9)
 	case "back":
-		path.MoveTo2(11, 6)
-		path.LineTo2(5, 12)
-		path.LineTo2(11, 18)
-		path.MoveTo2(5, 12)
-		path.LineTo2(19, 12)
-		p.StrokePath(path, qt.NewQPen8(brush, 2, qt.SolidLine, qt.RoundCap, qt.RoundJoin))
-		return pm
+		stroke.MoveTo2(11, 6)
+		stroke.LineTo2(5, 12)
+		stroke.LineTo2(11, 18)
+		stroke.MoveTo2(5, 12)
+		stroke.LineTo2(19, 12)
 	}
 	p.FillPath(path, brush)
+	p.StrokePath(stroke, qt.NewQPen8(brush, 2, qt.SolidLine, qt.RoundCap, qt.RoundJoin))
 	return pm
 }
 
