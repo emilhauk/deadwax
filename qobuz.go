@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type Config struct {
 	Token     string `json:"user_auth_token"`
 	Format    int    `json:"format_id"`
 
+	HidePlaylists   bool   `json:"hide_playlists,omitempty"`
 	TicketmasterKey string `json:"ticketmaster_key,omitempty"`
 	Country         string `json:"country,omitempty"`
 }
@@ -162,6 +164,7 @@ type Track struct {
 	ISRC       string  `json:"isrc"`
 	Copyright  string  `json:"copyright"`
 	Explicit   bool    `json:"parental_warning"`
+	EntryID    int64   `json:"playlist_track_id"`
 	BitDepth   int     `json:"maximum_bit_depth"`
 	SampleRate float64 `json:"maximum_sampling_rate"`
 }
@@ -180,6 +183,9 @@ type Playlist struct {
 	ID     int64    `json:"id"`
 	Name   string   `json:"name"`
 	Images []string `json:"images300"`
+	Owner  struct {
+		ID int64 `json:"id"`
+	} `json:"owner"`
 	Tracks *struct {
 		Items []Track `json:"items"`
 	} `json:"tracks"`
@@ -284,6 +290,43 @@ func (c *Client) Suggest(albumID string) ([]Album, error) {
 func (c *Client) Playlist(id string) (p Playlist, err error) {
 	err = c.get("playlist/get", url.Values{"playlist_id": {id}, "extra": {"tracks"}, "limit": {"500"}}, &p)
 	return
+}
+
+type User struct {
+	ID   int64  `json:"id"`
+	Name string `json:"display_name"`
+}
+
+func (c *Client) User() (u User, err error) {
+	err = c.get("user/get", url.Values{}, &u)
+	return
+}
+
+func (c *Client) SetFavorite(kind, id string, on bool) error {
+	endpoint := map[bool]string{true: "favorite/create", false: "favorite/delete"}[on]
+	return c.get(endpoint, url.Values{kind + "_ids": {id}}, &struct{}{})
+}
+
+func (c *Client) CreatePlaylist(name string) (p Playlist, err error) {
+	err = c.get("playlist/create", url.Values{"name": {name}, "is_public": {"false"}}, &p)
+	return
+}
+
+func (c *Client) RemovePlaylist(p Playlist, me int64) error {
+	endpoint := "playlist/unsubscribe"
+	if p.Owner.ID == me {
+		endpoint = "playlist/delete"
+	}
+	return c.get(endpoint, url.Values{"playlist_id": {fmt.Sprint(p.ID)}}, &struct{}{})
+}
+
+func (c *Client) AddToPlaylist(id int64, track string) error {
+	return c.get("playlist/addTracks", url.Values{"playlist_id": {fmt.Sprint(id)}, "track_ids": {track}}, &struct{}{})
+}
+
+func (c *Client) RemoveFromPlaylist(entry string) error {
+	playlist, id, _ := strings.Cut(entry, "/")
+	return c.get("playlist/deleteTracks", url.Values{"playlist_id": {playlist}, "playlist_track_ids": {id}}, &struct{}{})
 }
 
 type Favorites struct {

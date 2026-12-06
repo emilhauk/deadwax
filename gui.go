@@ -39,6 +39,15 @@ QLineEdit:focus { border: 1px solid rgba(51,204,255,0.55); }
 #section { color: #a7a7a7; font-size: 9pt; font-weight: 700; }
 #lyric { font-size: 22pt; font-weight: 700; }
 #npToggle:checked { color: #33ccff; }
+#fav { color: #6a6a6a; }
+#fav:checked { color: #33ccff; }
+#profile { background: #242424; border-radius: 21px; font-size: 12pt; font-weight: 700; }
+#profile:hover { background: #2e2e2e; }
+QMenu { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 7px 22px; border-radius: 6px; }
+QMenu::item:selected { background: rgba(51,204,255,0.16); }
+QMenu::item:disabled { color: #6a6a6a; }
+QMenu::separator { height: 1px; background: #2a2a2a; margin: 5px 8px; }
 #tab { font-size: 11pt; font-weight: 600; color: #a7a7a7; background: #242424; padding: 6px 16px; }
 #tab:checked { color: #121212; background: #f2f2f2; }
 QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget { background: transparent; border: none; }
@@ -77,6 +86,13 @@ const (
 
 type gui struct {
 	c       *Client
+	win     *qt.QWidget
+	profile *qt.QPushButton
+	fav     *qt.QPushButton
+	favKey  string
+	favs    map[string]bool
+	pls     []Playlist
+	me      User
 	browse  *qt.QWidget
 	content *qt.QVBoxLayout
 	sects   []*sect
@@ -152,8 +168,9 @@ func runGUI() {
 	qt.QCoreApplication_SetApplicationName(appName)
 	qt.QGuiApplication_SetDesktopFileName("deadwax")
 
-	g := &gui{}
+	g := &gui{favs: map[string]bool{}}
 	win := qt.NewQWidget2()
+	g.win = win
 	win.SetObjectName(*qt.NewQAnyStringView3("root"))
 	win.SetWindowTitle(appName)
 	win.SetStyleSheet(style)
@@ -171,6 +188,13 @@ func runGUI() {
 	g.search.SetPlaceholderText("Search artists, albums, tracks")
 	top.AddWidget(g.back.QWidget)
 	top.AddWidget2(g.search.QWidget, 1)
+	g.profile = qt.NewQPushButton3("?")
+	g.profile.SetObjectName(*qt.NewQAnyStringView3("profile"))
+	g.profile.SetFixedSize2(42, 42)
+	g.profile.SetFocusPolicy(qt.NoFocus)
+	g.profile.SetToolTip("Account and settings")
+	g.profile.OnClicked(g.profileMenu)
+	top.AddWidget(g.profile.QWidget)
 	root.AddLayout(top.QLayout)
 
 	g.browse = qt.NewQWidget2()
@@ -205,7 +229,17 @@ func runGUI() {
 	titles.AddWidget(g.logo.QWidget)
 	titles.AddWidget(g.sub.QWidget)
 	titles.AddWidget(g.body.QWidget)
-	titles.AddWidget3(g.playAll.QWidget, 0, qt.AlignLeft)
+	g.fav = qt.NewQPushButton3("♥")
+	g.fav.SetObjectName(*qt.NewQAnyStringView3("fav"))
+	g.fav.SetCheckable(true)
+	g.fav.SetFocusPolicy(qt.NoFocus)
+	g.fav.SetToolTip("Favorite")
+	g.fav.OnClicked(func() { g.setFavorite(g.favKey, g.fav.IsChecked()) })
+	actions := qt.NewQHBoxLayout2()
+	actions.AddWidget(g.playAll.QWidget)
+	actions.AddWidget(g.fav.QWidget)
+	actions.AddStretch()
+	titles.AddLayout(actions.QLayout)
 	head.AddWidget(g.art.QWidget)
 	head.AddWidget2(column, 1)
 	head.AddStretch()
@@ -238,6 +272,7 @@ func runGUI() {
 	} else if g.c.cfg.Token == "" {
 		g.message("Not signed in", "Run `deadwax login` in a terminal.")
 	} else {
+		g.refreshLibrary()
 		g.navigate(g.showHome)
 	}
 
@@ -281,6 +316,9 @@ func (g *gui) shortcuts(win *qt.QWidget) {
 }
 
 func (g *gui) navigate(view func()) {
+	if g.c == nil {
+		return
+	}
 	g.showNowPlaying(false)
 	g.history = append(g.history, view)
 	g.back.SetVisible(len(g.history) > 1)
@@ -315,6 +353,8 @@ func (g *gui) message(title, sub string) {
 	g.sub.SetText(sub)
 	g.body.Hide()
 	g.art.Hide()
+	g.fav.Hide()
+	g.favKey = ""
 	g.playAll.SetVisible(false)
 	g.browse.SetStyleSheet("")
 }
@@ -426,6 +466,12 @@ func (g *gui) sect(title string, rows bool, w, h, text int) *sect {
 	}
 	l.SetIconSize(qt.NewQSize2(w, h))
 	l.OnItemActivated(func(it *qt.QListWidgetItem) { g.activate(it.Data(payloadRole).ToString()) })
+	l.SetContextMenuPolicy(qt.CustomContextMenu)
+	l.OnCustomContextMenuRequested(func(pos *qt.QPoint) {
+		if it := l.ItemAt(pos); it != nil && g.c != nil {
+			g.itemMenu(it, l.Viewport().MapToGlobalWithQPoint(pos))
+		}
+	})
 	l.OnWheelEvent(func(super func(*qt.QWheelEvent), ev *qt.QWheelEvent) {
 		if rows || ev.AngleDelta().X() == 0 {
 			ev.Ignore()
@@ -448,7 +494,7 @@ func (s *sect) fit() {
 	}
 }
 
-func (g *gui) add(s *sect, text, payload, cover string) {
+func (g *gui) add(s *sect, text, payload, cover string) *qt.QListWidgetItem {
 	it := qt.NewQListWidgetItem7(text, s.list)
 	it.SetData(payloadRole, qt.NewQVariant14(payload))
 	if !s.rows {
@@ -457,7 +503,7 @@ func (g *gui) add(s *sect, text, payload, cover string) {
 	s.box.Show()
 	s.fit()
 	if cover == "" {
-		return
+		return it
 	}
 	size := s.list.IconSize()
 	async(g, func() ([]byte, error) { return fetchCover(cover), nil }, func(b []byte, _ error) {
@@ -466,6 +512,13 @@ func (g *gui) add(s *sect, text, payload, cover string) {
 			s.fit()
 		}
 	})
+	return it
+}
+
+func (g *gui) addTrack(s *sect, text, payload, cover string, t Track) *qt.QListWidgetItem {
+	it := g.add(s, text, payload, cover)
+	it.SetData(trackRole, qt.NewQVariant14(fmt.Sprint(t.ID)))
+	return it
 }
 
 func (g *gui) addAlbum(s *sect, a Album) {
@@ -498,7 +551,7 @@ func (g *gui) addEvents(s *sect, evs []Event, withArtist bool) {
 	}
 }
 
-func (g *gui) addTracks(s *sect, uri string, ts []Track, covers bool, by string) {
+func (g *gui) addTracks(s *sect, uri string, ts []Track, covers bool, by, entry string) {
 	for i, t := range ts {
 		text := fmt.Sprintf("%2d   %s", i+1, t.Title)
 		if t.Version != "" {
@@ -511,7 +564,10 @@ func (g *gui) addTracks(s *sect, uri string, ts []Track, covers bool, by string)
 		if covers && t.Album != nil {
 			cover = t.Album.Image.Thumbnail
 		}
-		g.add(s, text+"   "+duration(t.Duration), fmt.Sprintf("play:%s?start=%d", uri, t.ID), cover)
+		it := g.addTrack(s, text+"   "+duration(t.Duration), fmt.Sprintf("play:%s?start=%d", uri, t.ID), cover, t)
+		if entry != "" {
+			it.SetData(entryRole, qt.NewQVariant14(fmt.Sprint(entry, "/", t.EntryID)))
+		}
 	}
 }
 
@@ -531,11 +587,13 @@ func (g *gui) showHome() {
 	concerts := g.rows("UPCOMING CONCERTS · " + g.c.cfg.country())
 	similar := g.shelf("ARTISTS YOU MIGHT LIKE")
 
-	fill(g, g.c.Playlists, func(ps []Playlist) {
-		for _, p := range ps {
-			g.addPlaylist(playlists, p)
-		}
-	})
+	if !g.c.cfg.HidePlaylists {
+		fill(g, g.c.Playlists, func(ps []Playlist) {
+			for _, p := range ps {
+				g.addPlaylist(playlists, p)
+			}
+		})
+	}
 	async(g, g.c.Favorites, func(f Favorites, err error) {
 		if err != nil {
 			g.sub.SetText(html.EscapeString(err.Error()))
@@ -552,7 +610,7 @@ func (g *gui) showHome() {
 			if t.Album != nil {
 				cover = t.Album.Image.Thumbnail
 			}
-			g.add(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover)
+			g.addTrack(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover, t)
 		}
 		fill(g, func() ([]Event, error) { return g.favoriteEvents(f.Artists.Items), nil }, func(evs []Event) {
 			g.addEvents(concerts, evs, true)
@@ -625,10 +683,12 @@ func (g *gui) showSearch(q string) {
 			if t.Album != nil {
 				cover = t.Album.Image.Thumbnail
 			}
-			g.add(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover)
+			g.addTrack(tracks, t.Title+"  ·  "+t.ArtistName(), fmt.Sprint("play:qobuz://track/", t.ID), cover, t)
 		}
 		for _, p := range r.Playlists.Items {
-			g.addPlaylist(playlists, p)
+			if !g.c.cfg.HidePlaylists {
+				g.addPlaylist(playlists, p)
+			}
 		}
 	})
 }
@@ -666,9 +726,10 @@ func (g *gui) showAlbum(id string) {
 		g.about(about)
 
 		g.viewURI = "qobuz://album/" + id
+		g.showFavorite("album:" + id)
 		g.playAll.SetVisible(a.Tracks != nil)
 		if a.Tracks != nil {
-			g.addTracks(g.rows(""), g.viewURI, a.Tracks.Items, false, a.Artist.Name)
+			g.addTracks(g.rows(""), g.viewURI, a.Tracks.Items, false, a.Artist.Name, "")
 		}
 		if a.SameArtist != nil {
 			same := g.shelf("MORE BY " + strings.ToUpper(a.Artist.Name))
@@ -697,7 +758,11 @@ func (g *gui) showPlaylist(id string) {
 		g.sub.SetText(fmt.Sprintf("%d tracks", len(p.Tracks.Items)))
 		g.viewURI = "qobuz://playlist/" + id
 		g.playAll.SetVisible(true)
-		g.addTracks(g.rows(""), g.viewURI, p.Tracks.Items, true, "")
+		entry := ""
+		if p.Owner.ID == g.me.ID {
+			entry = id
+		}
+		g.addTracks(g.rows(""), g.viewURI, p.Tracks.Items, true, "", entry)
 	})
 }
 
@@ -718,6 +783,7 @@ func (g *gui) showArtist(id string) {
 		g.sub.SetText(sub)
 
 		g.viewURI = "qobuz://artist/" + id
+		g.showFavorite("artist:" + id)
 		releases := map[string]*sect{"album": g.shelf("ALBUMS"), "live": g.shelf("LIVE"), "epSingle": g.shelf("EPS & SINGLES")}
 		popular, tour := g.rows("POPULAR"), g.rows("ON TOUR")
 		releases["compilation"] = g.shelf("COMPILATIONS")
@@ -730,7 +796,7 @@ func (g *gui) showArtist(id string) {
 				seen[t.Title] = true
 				return dup
 			})
-			g.addTracks(popular, g.viewURI, top[:min(len(top), 5)], true, a.Name)
+			g.addTracks(popular, g.viewURI, top[:min(len(top), 5)], true, a.Name, "")
 		}
 		fill(g, func() ([]Releases, error) { return g.c.Releases(id) }, func(rs []Releases) {
 			for _, r := range rs {
