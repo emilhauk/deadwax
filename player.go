@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,8 @@ type Player struct {
 	reqID   int
 	pending map[int]chan mpvReply
 }
+
+var stallTimeout = 8 * time.Second
 
 type mpvReply struct {
 	Error string          `json:"error"`
@@ -62,6 +65,7 @@ func newPlayer(c *Client, onChange func(PlayerState), mpvArgs ...string) (*Playe
 	p := &Player{c: c, conn: conn, onChange: onChange, entries: map[int]int{}, pending: map[int]chan mpvReply{}}
 	go p.read()
 	p.cmd("observe_property", 1, "pause")
+	go p.watchStalls()
 	return p, nil
 }
 
@@ -163,7 +167,34 @@ func (p *Player) event(ev, name string, entry int, reason string, data json.RawM
 	}
 }
 
-func (p *Player) load(i int, mode string) error {
+// mpv waits forever on a stream whose connection went dead (e.g. after a
+// network change), so a track that stops advancing is reloaded where it was.
+// ponytail: a load or rebuffer slower than stallTimeout gets restarted too; check demuxer-cache-time for progress if slow links suffer.
+func (p *Player) watchStalls() {
+	track, last := -1, time.Duration(0)
+	for range time.Tick(stallTimeout) {
+		p.mu.Lock()
+		i, active := p.pos, p.playing && !p.paused
+		p.mu.Unlock()
+		pos, opened := p.position()
+		switch {
+		case !active:
+			track = -1
+		case i != track:
+			track, last = i, pos
+		case opened && pos != last:
+			last = pos
+		default:
+			log.Printf("track %d stalled at %v, reloading", i, last)
+			http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+			if err := p.load(i, "replace", last); err != nil {
+				log.Printf("reload: %v", err)
+			}
+		}
+	}
+}
+
+func (p *Player) load(i int, mode string, start time.Duration) error {
 	p.mu.Lock()
 	t := p.queue[i]
 	p.mu.Unlock()
@@ -171,7 +202,11 @@ func (p *Player) load(i int, mode string) error {
 	if err != nil {
 		return err
 	}
-	d, err := p.cmd("loadfile", u, mode)
+	args := []any{"loadfile", u, mode}
+	if start > 0 {
+		args = append(args, -1, fmt.Sprintf("start=%f", start.Seconds()))
+	}
+	d, err := p.cmd(args...)
 	if err != nil {
 		return err
 	}
@@ -190,7 +225,7 @@ func (p *Player) appendNext(i int) {
 	n := len(p.queue)
 	p.mu.Unlock()
 	if i+1 < n {
-		if err := p.load(i+1, "append"); err != nil {
+		if err := p.load(i+1, "append", 0); err != nil {
 			log.Printf("preload: %v", err)
 		}
 	}
@@ -214,7 +249,7 @@ func (p *Player) Jump(i int) error {
 	if !ok {
 		return nil
 	}
-	if err := p.load(i, "replace"); err != nil {
+	if err := p.load(i, "replace", 0); err != nil {
 		return err
 	}
 	_, err := p.cmd("set_property", "pause", false)
@@ -259,12 +294,17 @@ func (p *Player) Seek(to time.Duration) error {
 }
 
 func (p *Player) Position() time.Duration {
+	d, _ := p.position()
+	return d
+}
+
+func (p *Player) position() (time.Duration, bool) {
 	d, err := p.cmd("get_property", "time-pos")
 	var s float64
 	if err != nil || json.Unmarshal(d, &s) != nil {
-		return 0
+		return 0, false
 	}
-	return time.Duration(s * float64(time.Second))
+	return time.Duration(s * float64(time.Second)), true
 }
 
 func (p *Player) Pos() int {
